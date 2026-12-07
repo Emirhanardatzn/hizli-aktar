@@ -87,8 +87,8 @@ h2{font-size:17px;font-weight:600}
   border:1px solid rgba(255,255,255,.45);box-shadow:0 8px 30px rgba(34,211,238,.35)}
 .empty{position:absolute;left:50%;top:calc(50% + 62px);transform:translateX(-50%);color:var(--sub);font-size:13px;white-space:nowrap}
 .peer{position:absolute;width:110px;display:flex;flex-direction:column;align-items:center;gap:6px;
-  transform:translate(-50%,-50%);transition:left .6s var(--spring),top .6s var(--spring);animation:appear .6s var(--spring)}
-@keyframes appear{from{opacity:0;transform:translate(-50%,-50%) scale(.4)}}
+  transform:translate(-50%,-41px);transition:left .6s var(--spring),top .6s var(--spring);animation:appear .6s var(--spring)}
+@keyframes appear{from{opacity:0;transform:translate(-50%,-41px) scale(.4)}}
 .bubble{width:82px;height:82px;border-radius:50%;display:grid;place-items:center;font-size:34px;
   background:linear-gradient(180deg,rgba(255,255,255,.24),rgba(255,255,255,.07));border:1px solid rgba(255,255,255,.4);
   box-shadow:0 10px 30px rgba(0,0,0,.3),inset 0 1px 0 rgba(255,255,255,.5);animation:bob 3.4s ease-in-out infinite alternate}
@@ -376,7 +376,9 @@ function renderPeers(peers, hasFiles) {
   for (const [id, e] of peerEls) if (!ids.has(id)) { e.remove(); peerEls.delete(id); }
   const n = peers.length;
   const w = radar.clientWidth, h = radar.clientHeight;
-  const rad = Math.max(70, Math.min(w, h) / 2 - 62);
+  const ry = Math.max(80, h / 2 - 70);
+  const rx = Math.max(110, Math.min(w / 2 - 70, ry * 1.8));
+  const start = n === 2 ? 180 : -90;
   peers.forEach((p, i) => {
     let e = peerEls.get(p.id);
     if (!e) {
@@ -398,9 +400,9 @@ function renderPeers(peers, hasFiles) {
     e.querySelector('.pname').textContent = p.name;
     e.querySelector('.pip').textContent = p.ip;
     e.classList.toggle('ready', hasFiles);
-    const a = (-90 + i * 360 / n) * Math.PI / 180;
-    e.style.left = (w / 2 + Math.cos(a) * rad) + 'px';
-    e.style.top = (h / 2 + Math.sin(a) * rad) + 'px';
+    const a = (start + i * 360 / n) * Math.PI / 180;
+    e.style.left = (w / 2 + Math.cos(a) * rx) + 'px';
+    e.style.top = (h / 2 + Math.sin(a) * ry) + 'px';
   });
   $('#empty').style.display = n ? 'none' : 'block';
   $('#peerTitle').textContent = hasFiles && n ? 'Göndermek için cihaza tıkla' : 'Yakındaki cihazlar';
