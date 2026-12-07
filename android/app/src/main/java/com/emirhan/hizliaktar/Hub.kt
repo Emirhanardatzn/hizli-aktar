@@ -82,6 +82,20 @@ object Hub {
         }
     }
 
+    /** Uygulamayı (varsa) mevcut Wi-Fi ağına yeniden sabitler. */
+    fun rebindWifi() {
+        try {
+            val cm = app.getSystemService(ConnectivityManager::class.java) ?: return
+            @Suppress("DEPRECATION")
+            val wifi = cm.allNetworks.firstOrNull {
+                cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+            }
+            cm.bindProcessToNetwork(wifi)
+        } catch (e: Exception) {
+            Log.w("Hub", "rebind", e)
+        }
+    }
+
     private fun stopWifiWatch() {
         val cb = wifiCb ?: return
         try { app.getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb) } catch (_: Exception) {}

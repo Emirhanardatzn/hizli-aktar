@@ -9,13 +9,23 @@ import android.os.Bundle
 import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -23,25 +33,25 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -51,29 +61,41 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.delay
 import kotlin.concurrent.thread
+import kotlin.math.cos
+import kotlin.math.min
+import kotlin.math.sin
 
 class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+        )
         Hub.init(applicationContext)
         handleIntent(intent)
         setContent {
-            val dark = isSystemInDarkTheme()
-            MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
-                Surface(Modifier.fillMaxSize()) { MainScreen(this) }
+            MaterialTheme(colorScheme = darkColorScheme(primary = Palette.Blue, secondary = Palette.Cyan)) {
+                CompositionLocalProvider(LocalContentColor provides Color.White) {
+                    MainScreen(this)
+                }
             }
         }
     }
@@ -137,7 +159,18 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private val Green = Color(0xFF2E7D32)
+private fun fileEmoji(name: String): String {
+    val ext = name.substringAfterLast('.', "").lowercase()
+    return when (ext) {
+        "jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "bmp" -> "🖼️"
+        "mp4", "mov", "mkv", "avi", "webm", "3gp" -> "🎬"
+        "mp3", "m4a", "wav", "ogg", "flac", "aac", "opus" -> "🎵"
+        "pdf" -> "📕"
+        "zip", "rar", "7z" -> "🗜️"
+        "apk" -> "📦"
+        else -> "📄"
+    }
+}
 
 @Composable
 fun MainScreen(act: MainActivity) {
@@ -146,6 +179,7 @@ fun MainScreen(act: MainActivity) {
     val transfers by Hub.transfers.collectAsState()
     val offer by Hub.pendingOffer.collectAsState()
     val offlineState by OfflineLink.state.collectAsState()
+    val offlineConnected by OfflineLink.connected.collectAsState()
     var paired by remember { mutableStateOf(Prefs.pairedPc) }
     var tick by remember { mutableIntStateOf(0) }
     var showIp by remember { mutableStateOf(false) }
@@ -170,12 +204,8 @@ fun MainScreen(act: MainActivity) {
         }
     }
 
-    val mediaPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris ->
-        act.addUris(uris)
-    }
-    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        act.addUris(uris)
-    }
+    val mediaPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { act.addUris(it) }
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { act.addUris(it) }
     val scanner = rememberLauncherForActivityResult(ScanContract()) { r ->
         val txt = r.contents
         if (txt != null) {
@@ -195,125 +225,121 @@ fun MainScreen(act: MainActivity) {
     }
 
     val peers = peersMap.values.sortedBy { it.name.lowercase() }
+    val hasFiles = Hub.selected.isNotEmpty()
 
-    LazyColumn(
-        Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp),
-        contentPadding = PaddingValues(vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        // Başlık
-        item {
-            Column {
-                Text("HızlıAktar", fontSize = 28.sp, fontWeight = FontWeight.Bold)
-                Text(
-                    "Bu cihaz: $myName  ✎",
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.clickable { showName = true },
-                )
-                Text(
-                    "Gelen dosyalar: İndirilenler › HizliAktar",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+    LiquidBackground {
+        LazyColumn(
+            Modifier.fillMaxSize().safeDrawingPadding(),
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            // ── Başlık ──
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier
+                            .size(46.dp)
+                            .background(Brush.linearGradient(listOf(Palette.Cyan, Palette.Blue, Palette.Purple)), CircleShape)
+                            .border(1.dp, glassEdge(), CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) { Text("⇅", fontSize = 22.sp, fontWeight = FontWeight.Bold) }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("HızlıAktar", fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                        Text("Gelenler: İndirilenler › HizliAktar", fontSize = 12.sp, color = Palette.Sub)
+                    }
+                    LiquidButton("📱 $myName", small = true) { showName = true }
+                }
             }
-        }
 
-        // Gönderilecekler
-        item {
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp)) {
-                    val total = Hub.selected.sumOf { it.size }
+            // ── Yakındaki cihazlar (radar) ──
+            item {
+                GlassCard {
                     Text(
-                        if (Hub.selected.isEmpty()) "1) Ne göndereceksin?"
-                        else "1) Gönderilecekler: ${Hub.selected.size} dosya · ${fmtSize(total)}",
-                        fontWeight = FontWeight.SemiBold,
+                        if (hasFiles) "Göndermek için cihaza dokun" else "Yakındaki cihazlar",
+                        fontWeight = FontWeight.SemiBold, fontSize = 17.sp,
                     )
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = {
+                    Text(
+                        if (hasFiles) "${Hub.selected.size} dosya hazır · ${fmtSize(Hub.selected.sumOf { it.size })}"
+                        else "Önce aşağıdan ne göndereceğini seç",
+                        fontSize = 13.sp, color = Palette.Sub,
+                    )
+                    Radar(peers, hasFiles) { p ->
+                        if (!hasFiles) {
+                            toast("Önce gönderilecek dosyaları seç")
+                        } else {
+                            Hub.sendTo(p, Hub.selected.toList())
+                            Hub.selected.clear()
+                            toast("Gönderiliyor → ${p.name}")
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                        LiquidButton("Bulamadın mı? IP ile ekle", small = true) { showIp = true }
+                    }
+                }
+            }
+
+            // ── Dosya seçimi ──
+            item {
+                GlassCard {
+                    Text("Ne göndereceksin?", fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        LiquidButton("🖼️  Foto / Video", Modifier.weight(1f), accent = Palette.Blue) {
                             mediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
-                        }) { Text("🖼️ Foto / Video") }
-                        OutlinedButton(onClick = { filePicker.launch(arrayOf("*/*")) }) { Text("📁 Dosya") }
+                        }
+                        LiquidButton("📁  Dosya", Modifier.weight(1f), accent = Palette.Purple) {
+                            filePicker.launch(arrayOf("*/*"))
+                        }
                     }
-                    if (Hub.selected.isNotEmpty()) {
-                        Spacer(Modifier.height(8.dp))
-                        Hub.selected.toList().forEach { item ->
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    item.name,
-                                    Modifier.weight(1f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    style = MaterialTheme.typography.bodySmall,
-                                )
-                                Text(fmtSize(item.size), style = MaterialTheme.typography.bodySmall)
-                                TextButton(onClick = { Hub.selected.remove(item) }) { Text("✕") }
+                    if (hasFiles) {
+                        Spacer(Modifier.height(12.dp))
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(Hub.selected.toList(), key = { it.uri.toString() }) { item ->
+                                FileChip(item) { Hub.selected.remove(item) }
                             }
                         }
-                        TextButton(onClick = { Hub.selected.clear() }) { Text("Hepsini temizle") }
+                        Spacer(Modifier.height(10.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "${Hub.selected.size} dosya · ${fmtSize(Hub.selected.sumOf { it.size })}",
+                                Modifier.weight(1f), fontSize = 13.sp, color = Palette.Sub,
+                            )
+                            LiquidButton("Temizle", small = true) { Hub.selected.clear() }
+                        }
                     }
                 }
             }
-        }
 
-        // Yakındaki cihazlar
-        item {
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp)) {
-                    Text("2) Göndermek için cihaza dokun", fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.height(4.dp))
-                    if (peers.isEmpty()) {
-                        Text(
-                            "Aranıyor… PC'de HızlıAktar açık olmalı ve aynı Wi-Fi'da (ya da internetsiz modda) olmalısınız.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    peers.forEach { p ->
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    if (Hub.selected.isEmpty()) {
-                                        toast("Önce gönderilecek dosyaları seç")
-                                    } else {
-                                        Hub.sendTo(p, Hub.selected.toList())
-                                        Hub.selected.clear()
-                                        toast("Gönderiliyor → ${p.name}")
-                                    }
-                                }
-                                .padding(vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(if (p.os == "windows") "💻" else "📱", fontSize = 26.sp)
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(p.name, fontWeight = FontWeight.Medium)
-                                Text(p.ip, style = MaterialTheme.typography.bodySmall)
+            // ── Aktarımlar ──
+            if (transfers.isNotEmpty()) {
+                item {
+                    GlassCard {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Aktarımlar", Modifier.weight(1f), fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+                            if (transfers.any { it.finished }) {
+                                LiquidButton("Bitenleri temizle", small = true) { Hub.clearFinished() }
                             }
-                            Text("Gönder ›", color = MaterialTheme.colorScheme.primary)
                         }
-                        HorizontalDivider()
+                        if (tick < 0) Text("")
+                        transfers.forEach { t -> TransferRow(t) }
                     }
-                    TextButton(onClick = { showIp = true }) { Text("Bulamadın mı? IP ile ekle") }
                 }
             }
-        }
 
-        // İnternetsiz bağlantı
-        item {
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp)) {
-                    Text("📡 İnternetsiz bağlantı", fontWeight = FontWeight.SemiBold)
+            // ── İnternetsiz bağlantı ──
+            item {
+                GlassCard {
+                    Text("📡 İnternetsiz bağlantı", fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
                     Spacer(Modifier.height(4.dp))
                     val pc = paired
                     if (pc == null) {
                         Text(
-                            "Wi-Fi/internet yokken de gönderebilmek için PC'yle bir kere eşleş. PC'de \"Telefonu eşleştir\" deyip çıkan QR kodu okut.",
-                            style = MaterialTheme.typography.bodySmall,
+                            "Aynı Wi-Fi'da değilken de gönderebilmek için PC'yle bir kere eşleş: PC'de \"Telefonu eşleştir\" de, çıkan QR'ı okut.",
+                            fontSize = 13.sp, color = Palette.Sub,
                         )
-                        Spacer(Modifier.height(8.dp))
-                        Button(onClick = {
+                        Spacer(Modifier.height(12.dp))
+                        LiquidButton("📷  PC ile eşleştir (QR okut)", Modifier.fillMaxWidth(), accent = Palette.Blue) {
                             scanner.launch(
                                 ScanOptions()
                                     .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
@@ -321,49 +347,36 @@ fun MainScreen(act: MainActivity) {
                                     .setBeepEnabled(false)
                                     .setOrientationLocked(false)
                             )
-                        }) { Text("PC ile eşleştir (QR okut)") }
+                        }
                     } else {
-                        Text("Eşli PC: ${pc.name}", style = MaterialTheme.typography.bodyMedium)
+                        Text("Eşli PC: ${pc.name}", fontSize = 14.sp)
                         Text(
-                            "PC'de durum \"Açık ✓\" yazarken buraya bas. Olmazsa telefonun Wi-Fi ayarlarından PC ekranında yazan ağa (şifresiyle) elle bağlan, uygulama yine çalışır.",
-                            style = MaterialTheme.typography.bodySmall,
+                            "Wi-Fi Direct ile doğrudan PC'ye bağlanır, internetin açık kalır.",
+                            fontSize = 13.sp, color = Palette.Sub,
                         )
                         if (offlineState.isNotEmpty()) {
-                            Spacer(Modifier.height(4.dp))
-                            Text(offlineState, color = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                offlineState, fontSize = 13.sp,
+                                color = if (offlineConnected) Palette.Green else Palette.Cyan,
+                            )
                         }
-                        Spacer(Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Spacer(Modifier.height(12.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             if (!OfflineLink.isActive) {
-                                Button(onClick = {
+                                LiquidButton("⚡ Bağlan", Modifier.weight(1f), accent = Palette.Green) {
                                     val perm = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES
                                     else Manifest.permission.ACCESS_FINE_LOCATION
                                     offlinePerm.launch(arrayOf(perm))
-                                }) { Text("İnternetsiz bağlan") }
+                                }
                             } else {
-                                OutlinedButton(onClick = { OfflineLink.disconnect(ctx) }) { Text("Bağlantıyı kes") }
+                                LiquidButton("Bağlantıyı kes", Modifier.weight(1f)) { OfflineLink.disconnect(ctx) }
                             }
-                            TextButton(onClick = {
+                            LiquidButton("Eşleşmeyi sil", small = true) {
                                 OfflineLink.disconnect(ctx)
                                 Prefs.pairedPc = null
                                 paired = null
-                            }) { Text("Eşleşmeyi sil") }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Aktarımlar
-        if (transfers.isNotEmpty()) {
-            item {
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp)) {
-                        Text("Aktarımlar", fontWeight = FontWeight.SemiBold)
-                        if (tick < 0) Text("") // her 0.4 sn'de ilerlemeyi yeniler
-                        transfers.forEach { t -> TransferRow(t) }
-                        if (transfers.any { it.finished }) {
-                            TextButton(onClick = { Hub.clearFinished() }) { Text("Bitenleri temizle") }
+                            }
                         }
                     }
                 }
@@ -375,74 +388,192 @@ fun MainScreen(act: MainActivity) {
 
     if (showIp) {
         var ip by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { showIp = false },
-            title = { Text("IP ile cihaz ekle") },
-            text = {
-                Column {
-                    Text("PC uygulamasının üstünde yazan IP adresini gir.", style = MaterialTheme.typography.bodySmall)
-                    OutlinedTextField(value = ip, onValueChange = { ip = it }, singleLine = true, placeholder = { Text("192.168.1.20") })
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
+        GlassDialog(onDismiss = { showIp = false }) {
+            Text("IP ile cihaz ekle", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Text("PC uygulamasının üstünde yazan IP adresini gir.", fontSize = 13.sp, color = Palette.Sub)
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(value = ip, onValueChange = { ip = it }, singleLine = true, placeholder = { Text("192.168.1.20") })
+            Spacer(Modifier.height(14.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                LiquidButton("Vazgeç", Modifier.weight(1f)) { showIp = false }
+                LiquidButton("Ekle", Modifier.weight(1f), accent = Palette.Blue) {
                     val target = ip.trim()
                     showIp = false
                     thread(isDaemon = true) {
                         val p = Hub.discovery.probe(target)
                         act.runOnUiThread { toast(if (p != null) "Eklendi: ${p.name}" else "Bulunamadı: $target") }
                     }
-                }) { Text("Ekle") }
-            },
-            dismissButton = { TextButton(onClick = { showIp = false }) { Text("Vazgeç") } },
-        )
+                }
+            }
+        }
     }
 
     if (showName) {
         var n by remember { mutableStateOf(myName) }
-        AlertDialog(
-            onDismissRequest = { showName = false },
-            title = { Text("Cihaz adı") },
-            text = { OutlinedTextField(value = n, onValueChange = { n = it }, singleLine = true) },
-            confirmButton = {
-                Button(onClick = {
+        GlassDialog(onDismiss = { showName = false }) {
+            Text("Cihaz adı", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Text("Diğer cihazlarda bu isimle görünürsün.", fontSize = 13.sp, color = Palette.Sub)
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(value = n, onValueChange = { n = it }, singleLine = true)
+            Spacer(Modifier.height(14.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                LiquidButton("Vazgeç", Modifier.weight(1f)) { showName = false }
+                LiquidButton("Kaydet", Modifier.weight(1f), accent = Palette.Blue) {
                     Prefs.deviceName = n
                     myName = Prefs.deviceName
                     showName = false
-                }) { Text("Kaydet") }
-            },
-            dismissButton = { TextButton(onClick = { showName = false }) { Text("Vazgeç") } },
+                }
+            }
+        }
+    }
+}
+
+/** AirDrop tarzı radar: ortada sen, etrafında yakındaki cihazlar baloncuk olarak. */
+@Composable
+fun Radar(peers: List<Peer>, hasFiles: Boolean, onPeer: (Peer) -> Unit) {
+    BoxWithConstraints(
+        Modifier.fillMaxWidth().height(300.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        val box = min(maxWidth.value, 300f)
+        PulseRings(Modifier.size(box.dp))
+        // Ortada bu telefon
+        Box(
+            Modifier
+                .size(64.dp)
+                .background(Brush.linearGradient(listOf(Palette.Cyan.copy(alpha = 0.9f), Palette.Blue)), CircleShape)
+                .border(1.dp, glassEdge(), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) { Text("📱", fontSize = 28.sp) }
+
+        if (peers.isEmpty()) {
+            Text(
+                "Aranıyor…",
+                Modifier.offset(y = 56.dp),
+                fontSize = 13.sp, color = Palette.Sub,
+            )
+        }
+        val r = box / 2f - 48f
+        peers.forEachIndexed { i, p ->
+            val angle = Math.toRadians(-90.0 + i * (360.0 / peers.size))
+            val x = (cos(angle) * r).toFloat()
+            val y = (sin(angle) * r).toFloat()
+            PeerBubble(p, i, hasFiles, Modifier.offset(x = x.dp, y = y.dp)) { onPeer(p) }
+        }
+    }
+}
+
+@Composable
+fun PeerBubble(p: Peer, index: Int, highlight: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val t = rememberInfiniteTransition(label = "bob$index")
+    val bob by t.animateFloat(
+        -3f, 3f,
+        infiniteRepeatable(tween(1800 + index * 230, easing = LinearEasing), RepeatMode.Reverse),
+        label = "b",
+    )
+    Column(
+        modifier.offset(y = bob.dp).width(96.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            Modifier
+                .size(72.dp)
+                .liquidClick(CircleShape, onClick = onClick)
+                .background(
+                    if (highlight) Brush.linearGradient(listOf(Palette.Blue.copy(alpha = 0.75f), Palette.Purple.copy(alpha = 0.55f)))
+                    else glassFill(strong = true)
+                )
+                .border(1.dp, glassEdge(), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) { Text(if (p.os == "windows") "💻" else "📱", fontSize = 30.sp) }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            p.name, fontSize = 12.sp, fontWeight = FontWeight.Medium,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
         )
     }
 }
 
 @Composable
+fun FileChip(item: SendItem, onRemove: () -> Unit) {
+    val shape = RoundedCornerShape(18.dp)
+    Row(
+        Modifier
+            .background(glassFill(strong = true), shape)
+            .border(1.dp, glassEdge(), shape)
+            .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(fileEmoji(item.name), fontSize = 16.sp)
+        Spacer(Modifier.width(6.dp))
+        Column(Modifier.width(110.dp)) {
+            Text(item.name, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(fmtSize(item.size), fontSize = 11.sp, color = Palette.Sub)
+        }
+        Box(
+            Modifier.size(30.dp).liquidClick(CircleShape, onClick = onRemove),
+            contentAlignment = Alignment.Center,
+        ) { Text("✕", fontSize = 13.sp, color = Palette.Sub) }
+    }
+}
+
+@Composable
 fun TransferRow(t: Transfer) {
-    Column(Modifier.padding(vertical = 8.dp)) {
-        Text(
-            "${if (t.incoming) "↓ Gelen" else "↑ Giden"} · ${t.peerName}",
-            fontWeight = FontWeight.Medium,
-        )
-        when {
-            !t.finished -> {
-                Spacer(Modifier.height(4.dp))
-                LinearProgressIndicator(progress = { t.fraction }, modifier = Modifier.fillMaxWidth())
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    t.status ?: "${fmtSize(t.doneBytes)} / ${fmtSize(t.total)} · ${fmtSpeed(t.speed())} · ${t.filesDone}/${t.count} dosya",
-                    style = MaterialTheme.typography.bodySmall,
+    Row(Modifier.padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier
+                .size(40.dp)
+                .background(glassFill(strong = true), CircleShape)
+                .border(1.dp, glassEdge(), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                if (t.incoming) "↓" else "↑", fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                color = if (t.incoming) Palette.Cyan else Palette.Purple,
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                "${if (t.incoming) "Gelen" else "Giden"} · ${t.peerName}",
+                fontWeight = FontWeight.Medium, fontSize = 14.sp,
+            )
+            Spacer(Modifier.height(6.dp))
+            when {
+                !t.finished -> {
+                    LiquidProgress(t.fraction)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        t.status ?: "%${(t.fraction * 100).toInt()} · ${fmtSize(t.doneBytes)} / ${fmtSize(t.total)} · ${fmtSpeed(t.speed())}",
+                        fontSize = 12.sp, color = Palette.Sub,
+                    )
+                }
+                t.success -> Text(
+                    "✓ ${t.count} dosya · ${fmtSize(t.total)} · ort. ${fmtSpeed(t.speed())}",
+                    fontSize = 12.sp, color = Palette.Green,
                 )
+                else -> Text("✗ ${t.error ?: "Hata"}", fontSize = 12.sp, color = Palette.Red)
             }
-            t.success -> Text(
-                "✓ Tamamlandı · ${t.count} dosya · ${fmtSize(t.total)} · ort. ${fmtSpeed(t.speed())}",
-                color = Green,
-                style = MaterialTheme.typography.bodySmall,
-            )
-            else -> Text(
-                "✗ ${t.error ?: "Hata"}",
-                color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodySmall,
-            )
+        }
+    }
+}
+
+@Composable
+fun GlassDialog(onDismiss: () -> Unit, dismissable: Boolean = true, content: @Composable () -> Unit) {
+    Dialog(
+        onDismissRequest = { if (dismissable) onDismiss() },
+        properties = DialogProperties(dismissOnBackPress = dismissable, dismissOnClickOutside = dismissable),
+    ) {
+        val shape = RoundedCornerShape(30.dp)
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .background(Palette.Dialog, shape)
+                .background(glassFill(), shape)
+                .border(1.dp, glassEdge(), shape)
+                .padding(22.dp),
+        ) {
+            CompositionLocalProvider(LocalContentColor provides Color.White) { content() }
         }
     }
 }
@@ -450,24 +581,31 @@ fun TransferRow(t: Transfer) {
 @Composable
 fun OfferDialog(o: IncomingOffer) {
     var always by remember(o) { mutableStateOf(false) }
-    AlertDialog(
-        onDismissRequest = { },
-        title = { Text("${o.senderName} dosya göndermek istiyor") },
-        text = {
-            Column {
-                Text("${o.files.size} dosya · ${fmtSize(o.total)}")
-                Spacer(Modifier.height(6.dp))
-                o.files.take(5).forEach {
-                    Text("• ${it.first}", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
-                }
-                if (o.files.size > 5) Text("… ve ${o.files.size - 5} dosya daha", style = MaterialTheme.typography.bodySmall)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = always, onCheckedChange = { always = it })
-                    Text("Bu cihazdan hep otomatik kabul et", style = MaterialTheme.typography.bodySmall)
-                }
-            }
-        },
-        confirmButton = { Button(onClick = { Hub.decide(o, true, always) }) { Text("Kabul et") } },
-        dismissButton = { TextButton(onClick = { Hub.decide(o, false, false) }) { Text("Reddet") } },
-    )
+    GlassDialog(onDismiss = {}, dismissable = false) {
+        Text("📥", fontSize = 36.sp)
+        Spacer(Modifier.height(6.dp))
+        Text("${o.senderName} dosya göndermek istiyor", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+        Text("${o.files.size} dosya · ${fmtSize(o.total)}", fontSize = 13.sp, color = Palette.Sub)
+        Spacer(Modifier.height(10.dp))
+        o.files.take(5).forEach {
+            Text(
+                "${fileEmoji(it.first)}  ${it.first}",
+                maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp,
+            )
+        }
+        if (o.files.size > 5) Text("… ve ${o.files.size - 5} dosya daha", fontSize = 12.sp, color = Palette.Sub)
+        Spacer(Modifier.height(6.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(
+                checked = always, onCheckedChange = { always = it },
+                colors = CheckboxDefaults.colors(checkedColor = Palette.Blue, uncheckedColor = Palette.Sub),
+            )
+            Text("Bu cihazdan hep otomatik kabul et", fontSize = 13.sp)
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            LiquidButton("Reddet", Modifier.weight(1f)) { Hub.decide(o, false, false) }
+            LiquidButton("Kabul et", Modifier.weight(1f), accent = Palette.Green) { Hub.decide(o, true, always) }
+        }
+    }
 }
