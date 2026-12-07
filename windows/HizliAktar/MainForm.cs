@@ -61,7 +61,7 @@ public class MainForm : Form
         tray.BalloonTipClicked += (_, _) => { if (balloonOpensFolder) OpenFolder(); else ShowMain(); };
 
         transfers.Finished += t => { try { BeginInvoke(() => OnTransferFinished(t)); } catch { } };
-        hotspot.StatusChanged += s => { try { BeginInvoke(() => lblHotspot.Text = "Durum: " + s); } catch { } };
+        hotspot.StatusChanged += s => { try { BeginInvoke(new Action(UpdateHotspotLabel)); } catch { } };
         uiTimer.Tick += (_, _) => RefreshUi();
 
         DragEnter += OnDragEnter;
@@ -523,6 +523,13 @@ public class MainForm : Form
 
     // ───────────────────────── Ayarlar ─────────────────────────
 
+    void UpdateHotspotLabel()
+    {
+        lblHotspot.Text = "Durum: " + hotspot.Status +
+            (hotspot.Running ? $"    Ağ adı: {hotspot.ActualSsid}    Şifre: {hotspot.ActualPass}" : "");
+    }
+
+
     void RenamePc()
     {
         using var f = new PromptForm("PC adı", "Telefonda bu PC hangi isimle görünsün?", st.Name);
@@ -539,9 +546,9 @@ public class MainForm : Form
         var payload = new JsonObject
         {
             ["app"] = Proto.App, ["t"] = "pair", ["id"] = st.Id, ["name"] = st.Name,
-            ["ssid"] = st.ApSsid, ["pass"] = st.ApPass, ["key"] = st.PairKey,
+            ["ssid"] = hotspot.Running ? hotspot.ActualSsid ?? st.ApSsid : st.ApSsid, ["pass"] = hotspot.Running ? hotspot.ActualPass ?? st.ApPass : st.ApPass, ["key"] = st.PairKey,
         }.ToJsonString();
-        using var f = new QrForm(payload, st.ApSsid);
+        using var f = new QrForm(payload, hotspot.Running ? hotspot.ActualSsid ?? st.ApSsid : st.ApSsid);
         f.ShowDialog(this);
     }
 

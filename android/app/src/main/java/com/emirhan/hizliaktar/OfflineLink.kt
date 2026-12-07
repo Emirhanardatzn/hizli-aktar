@@ -6,6 +6,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.wifi.WifiNetworkSpecifier
+import android.os.PatternMatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlin.concurrent.thread
 
@@ -20,8 +21,10 @@ object OfflineLink {
     fun connect(ctx: Context, pc: PairedPc) {
         disconnect(ctx)
         val cm = ctx.applicationContext.getSystemService(ConnectivityManager::class.java)
+        // Windows ağ adının başına/sonuna ek koyabiliyor; o yüzden adın bizim kısmını içeren ağı ara.
+        val key = pc.ssid.removePrefix("DIRECT-")
         val spec = WifiNetworkSpecifier.Builder()
-            .setSsid(pc.ssid)
+            .setSsidPattern(PatternMatcher(".*$key.*", PatternMatcher.PATTERN_SIMPLE_GLOB))
             .setWpa2Passphrase(pc.pass)
             .build()
         val req = NetworkRequest.Builder()
@@ -50,7 +53,7 @@ object OfflineLink {
             }
 
             override fun onUnavailable() {
-                state.value = "Bağlanamadı. PC'de \"İnternetsiz mod\" açık mı?"
+                state.value = "PC ağı bulunamadı. PC'de durum \"Açık ✓\" mu? Olmazsa telefonun Wi-Fi ayarlarından PC'de yazan ağa elle bağlan."
                 cb = null
             }
 

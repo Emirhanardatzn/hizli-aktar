@@ -2,6 +2,10 @@ package com.emirhan.hizliaktar
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.wifi.WifiManager
 import android.os.PowerManager
 import android.util.Log
@@ -42,10 +46,53 @@ object Hub {
         inited = true
     }
 
+    private var wifiCb: ConnectivityManager.NetworkCallback? = null
+
+    /**
+     * Uygulama internete ihtiyaç duymaz; Wi-Fi'ın interneti olmasa bile (PC ağı, hotspot)
+     * tüm bağlantılarımızı Wi-Fi üzerinden yapalım. Yoksa Android mobil veriye yönlendiriyor.
+     */
+    private fun startWifiWatch() {
+        if (wifiCb != null) return
+        val cm = app.getSystemService(ConnectivityManager::class.java) ?: return
+        val req = NetworkRequest.Builder()
+            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+            .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .build()
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                if (OfflineLink.isActive) return
+                cm.bindProcessToNetwork(network)
+                discovery.restart()
+            }
+
+            override fun onLost(network: Network) {
+                if (OfflineLink.isActive) return
+                if (cm.boundNetworkForProcess == network) {
+                    cm.bindProcessToNetwork(null)
+                    discovery.restart()
+                }
+            }
+        }
+        try {
+            cm.registerNetworkCallback(req, cb)
+            wifiCb = cb
+        } catch (e: Exception) {
+            Log.w("Hub", "wifi watch", e)
+        }
+    }
+
+    private fun stopWifiWatch() {
+        val cb = wifiCb ?: return
+        try { app.getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb) } catch (_: Exception) {}
+        wifiCb = null
+    }
+
     @Synchronized
     fun startNetworking() {
         if (networking) return
         networking = true
+        startWifiWatch()
         discovery.start()
         try {
             server.start()
@@ -57,6 +104,7 @@ object Hub {
     @Synchronized
     fun stopNetworking() {
         networking = false
+        stopWifiWatch()
         discovery.stop()
         server.stop()
     }

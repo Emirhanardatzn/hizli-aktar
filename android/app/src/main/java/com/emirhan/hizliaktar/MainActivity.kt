@@ -325,7 +325,7 @@ fun MainScreen(act: MainActivity) {
                     } else {
                         Text("Eşli PC: ${pc.name}", style = MaterialTheme.typography.bodyMedium)
                         Text(
-                            "PC'de \"İnternetsiz mod\" açıkken buraya bas; telefon PC'nin ağına bağlanır.",
+                            "PC'de durum \"Açık ✓\" yazarken buraya bas. Olmazsa telefonun Wi-Fi ayarlarından PC ekranında yazan ağa (şifresiyle) elle bağlan, uygulama yine çalışır.",
                             style = MaterialTheme.typography.bodySmall,
                         )
                         if (offlineState.isNotEmpty()) {
