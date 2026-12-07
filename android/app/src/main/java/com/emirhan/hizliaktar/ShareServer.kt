@@ -78,6 +78,7 @@ object ShareServer {
                 }
             }
             publish()
+            Hub.refresh()
         } catch (e: Exception) {
             state.value = State(null, items.size, 0, hotspot, "Paylaşım başlatılamadı: ${e.message}")
         }
@@ -96,9 +97,11 @@ object ShareServer {
 
     @Synchronized
     fun stop() {
+        val was = state.value != null
         stopServer()
         stopHotspot()
         state.value = null
+        if (was) Hub.refresh()
     }
 
     private fun stopServer() {

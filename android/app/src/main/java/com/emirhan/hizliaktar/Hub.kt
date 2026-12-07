@@ -69,7 +69,7 @@ object Hub {
 
     fun hasActiveTransfers(): Boolean = transfers.value.any { !it.finished }
 
-    fun needsBackground(): Boolean = isVisible() || hasActiveTransfers()
+    fun needsBackground(): Boolean = isVisible() || hasActiveTransfers() || ShareServer.state.value != null
 
     fun onUiStart() {
         uiCount++
@@ -93,7 +93,7 @@ object Hub {
     fun refresh() {
         val vis = isVisible()
         visible.value = vis
-        val needBg = vis || hasActiveTransfers()
+        val needBg = needsBackground()
         if (needBg) {
             startNetworking()
             if (HizliService.instance == null) HizliService.start(app)

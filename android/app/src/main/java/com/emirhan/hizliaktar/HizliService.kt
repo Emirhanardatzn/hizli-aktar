@@ -143,7 +143,10 @@ class HizliService : Service() {
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setContentIntent(openAppPi())
-        if (active.isEmpty()) {
+        if (active.isEmpty() && ShareServer.state.value != null) {
+            b.setContentTitle("QR ile paylaşım açık")
+                .setContentText("Bitirmek için uygulamada \"Paylaşımı bitir\"e bas")
+        } else if (active.isEmpty()) {
             val text = if (Prefs.alwaysVisible) "Yakındaki cihazlar sana dosya gönderebilir"
             else "${Hub.visibleMinutesLeft()} dakika sonra kendiliğinden kapanır"
             b.setContentTitle("HızlıAktar görünür")
