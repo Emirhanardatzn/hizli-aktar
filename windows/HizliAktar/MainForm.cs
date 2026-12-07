@@ -127,6 +127,7 @@ public class MainForm : Form
             st.Save();
             SetStartup(true);
         }
+        else if (IsStartup()) SetStartup(true);   // exe taşındıysa ya da güncellendiyse başlangıç kaydı yeni dosyayı göstersin
         EnsureFirewall(false);
         try { server.Start(); }
         catch (Exception ex)

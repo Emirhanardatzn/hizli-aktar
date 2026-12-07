@@ -233,8 +233,7 @@ fun App(act: MainActivity) {
         } else tab = 0
     }
 
-    CompositionLocalProvider(LocalGlass provides glass) {
-        Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize()) {
             // Camların arkasında bulanık görünecek her şey
             Backdrop(Modifier.fillMaxSize().glassSource(glass)) {
                 AnimatedContent(
@@ -258,16 +257,46 @@ fun App(act: MainActivity) {
                 )
             }
 
+            // Bulanık cam yalnızca içeriğin DIŞINDA yüzen öğelerde kullanılır (kendini çizmeye çalışmasın)
             AnimatedVisibility(
                 !sharing,
                 modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 14.dp),
                 enter = slideInVertically { it } + fadeIn(),
                 exit = slideOutVertically { it } + fadeOut(),
             ) {
-                GlassTabBar(tab, { tab = it })
+                CompositionLocalProvider(LocalGlass provides glass) {
+                    GlassTabBar(tab, { tab = it })
+                }
+            }
+    }
+    offer?.let { OfferDialog(it) }
+    CrashReport()
+}
+
+/** Uygulama önceki açılışta çöktüyse sebebini gösterir (kopyalayıp gönderebilmek için). */
+@Composable
+fun CrashReport() {
+    val ctx = LocalContext.current
+    var report by remember { mutableStateOf(Crash.take(ctx)) }
+    val r = report ?: return
+    Sheet(onDismiss = { report = null }) {
+        Text("Uygulama son açılışta kapandı", style = Type.heading, color = Ha.ink)
+        Spacer(Modifier.height(6.dp))
+        Text("Aşağıdaki hata kaydını kopyalayıp gönderirsen düzeltebilirim.", style = Type.caption, color = Ha.slate)
+        Spacer(Modifier.height(12.dp))
+        Text(r.take(900), style = Type.caption.copy(fontSize = 11.sp, lineHeight = 14.sp), color = Ha.ink, maxLines = 14, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(16.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            QuietButton("Kapat", Modifier.weight(1f)) { report = null }
+            PrimaryButton("Kopyala", Modifier.weight(1f)) {
+                try {
+                    ctx.getSystemService(ClipboardManager::class.java)
+                        ?.setPrimaryClip(android.content.ClipData.newPlainText("HızlıAktar hata", r))
+                    toast(ctx, "Kopyalandı")
+                } catch (_: Exception) {}
+                report = null
             }
         }
-        offer?.let { OfferDialog(it) }
     }
 }
 

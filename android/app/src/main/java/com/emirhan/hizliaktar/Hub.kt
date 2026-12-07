@@ -53,6 +53,7 @@ object Hub {
     fun init(ctx: Context) {
         if (inited) return
         app = ctx.applicationContext
+        Crash.install(app)
         Prefs.init(app)
         HistoryStore.init(app)
         Notifs.ensureChannels(app)
