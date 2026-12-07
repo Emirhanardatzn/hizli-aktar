@@ -28,9 +28,20 @@ class Discovery(private val ctx: Context) {
     @Volatile private var socket: DatagramSocket? = null
     private var lock: WifiManager.MulticastLock? = null
 
+    /** Arka planda pil için: seyrek duyuru, yayın dinleme kilidi yok. */
+    @Volatile var lowPower = false
+        private set
+
     @Synchronized
-    fun start() {
-        if (socket != null) return
+    fun setLowPower(v: Boolean) {
+        lowPower = v
+        if (socket != null) {
+            if (v) releaseLock() else acquireLock()
+        }
+    }
+
+    private fun acquireLock() {
+        if (lock != null) return
         try {
             val wm = ctx.applicationContext.getSystemService(WifiManager::class.java)
             lock = wm?.createMulticastLock("hizliaktar")?.apply {
@@ -40,6 +51,19 @@ class Discovery(private val ctx: Context) {
         } catch (e: Exception) {
             Log.w(TAG, "multicast lock", e)
         }
+    }
+
+    private fun releaseLock() {
+        try { lock?.release() } catch (_: Exception) {}
+        lock = null
+    }
+
+    val running: Boolean get() = socket != null
+
+    @Synchronized
+    fun start() {
+        if (socket != null) return
+        if (!lowPower) acquireLock()
         val s = try {
             DatagramSocket(null).apply {
                 reuseAddress = true
@@ -61,8 +85,7 @@ class Discovery(private val ctx: Context) {
         gen.incrementAndGet()
         try { socket?.close() } catch (_: Exception) {}
         socket = null
-        try { lock?.release() } catch (_: Exception) {}
-        lock = null
+        releaseLock()
     }
 
     fun restart() {
@@ -105,7 +128,7 @@ class Discovery(private val ctx: Context) {
                 }
             } catch (_: Exception) {}
             prune()
-            try { Thread.sleep(2000) } catch (_: InterruptedException) { break }
+            try { Thread.sleep(if (lowPower) 10_000 else 2000) } catch (_: InterruptedException) { break }
         }
     }
 
@@ -143,7 +166,7 @@ class Discovery(private val ctx: Context) {
 
     private fun prune() {
         val now = SystemClock.elapsedRealtime()
-        _peers.update { m -> m.filterValues { it.sticky || now - it.lastSeen < 8000 } }
+        _peers.update { m -> m.filterValues { it.sticky || now - it.lastSeen < 25_000 } }
     }
 
     /** Doğrudan IP'ye "merhaba" der; cevap gelirse listeye ekler. */

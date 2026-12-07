@@ -3,6 +3,7 @@ package com.emirhan.hizliaktar
 import android.net.Uri
 import android.os.SystemClock
 import org.json.JSONObject
+import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicLong
 
@@ -38,6 +39,7 @@ class Transfer(
 ) {
     private val done = AtomicLong(0)
     val doneBytes: Long get() = done.get()
+    val files: MutableList<HistoryFile> = Collections.synchronizedList(mutableListOf())
     @Volatile var filesDone = 0
     @Volatile var current = ""
     @Volatile var status: String? = null

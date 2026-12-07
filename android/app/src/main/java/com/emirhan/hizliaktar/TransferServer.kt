@@ -97,7 +97,9 @@ class TransferServer(private val ctx: Context) {
                     "file" -> {
                         val name = Proto.safeName(m.getString("n"))
                         tr.current = name
-                        saveFile(name, m.getLong("s"), inp, buf, tr)
+                        val size = m.getLong("s")
+                        val uri = saveFile(name, size, inp, buf, tr)
+                        tr.files.add(HistoryFile(name, size, uri))
                         tr.filesDone++
                     }
                     "end" -> {
@@ -113,7 +115,7 @@ class TransferServer(private val ctx: Context) {
         }
     }
 
-    private fun saveFile(name: String, size: Long, inp: InputStream, buf: ByteArray, tr: Transfer) {
+    private fun saveFile(name: String, size: Long, inp: InputStream, buf: ByteArray, tr: Transfer): String {
         val ext = name.substringAfterLast('.', "").lowercase()
         val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
         val values = ContentValues().apply {
@@ -147,5 +149,6 @@ class TransferServer(private val ctx: Context) {
                 try { cr.delete(uri, null, null) } catch (_: Exception) {}
             }
         }
+        return uri.toString()
     }
 }

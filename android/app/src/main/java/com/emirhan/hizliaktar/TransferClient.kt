@@ -13,6 +13,7 @@ import kotlin.math.min
 object TransferClient {
     fun send(ctx: Context, peer: Peer, items: List<SendItem>) {
         val tr = Hub.newTransfer(false, peer.name, items.sumOf { it.size }, items.size)
+        tr.files.addAll(items.map { HistoryFile(it.name, it.size, it.uri.toString()) })
         tr.status = "Karşı tarafın onayı bekleniyor…"
         try {
             Socket().use { s ->

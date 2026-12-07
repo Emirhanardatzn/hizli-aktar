@@ -18,7 +18,10 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 
-/** Uygulama kapalıyken de dosya alabilmek için arka planda çalışan servis. */
+/**
+ * Yalnızca "görünür" modu açıkken ya da bir aktarım sürerken çalışan servis.
+ * Gerek kalmayınca kendini kapatır; boşken bildirimi saniyede bir yenilemez.
+ */
 class HizliService : Service() {
     companion object {
         private const val CH_STATUS = "status"
@@ -33,20 +36,26 @@ class HizliService : Service() {
 
         @Volatile var instance: HizliService? = null
 
-        fun start(ctx: Context) {
-            try {
-                ContextCompat.startForegroundService(ctx, Intent(ctx, HizliService::class.java))
-            } catch (e: Exception) {
-                Log.w("HizliService", "start", e)
-            }
+        fun start(ctx: Context): Boolean = try {
+            ContextCompat.startForegroundService(ctx, Intent(ctx, HizliService::class.java))
+            true
+        } catch (e: Exception) {
+            Log.w("HizliService", "start", e)
+            false
         }
     }
 
     private val handler = Handler(Looper.getMainLooper())
+    private var lastText = ""
     private val ticker = object : Runnable {
         override fun run() {
-            notifySafe(NID_STATUS, statusNotification())
-            handler.postDelayed(this, 1000)
+            if (!Hub.needsBackground()) {
+                stopNow()
+                return
+            }
+            val n = statusNotification()
+            notifySafe(NID_STATUS, n)
+            handler.postDelayed(this, if (Hub.hasActiveTransfers()) 1000 else 20_000)
         }
     }
 
@@ -77,25 +86,31 @@ class HizliService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
-                Hub.stopNetworking()
-                ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-                stopSelf()
+                Hub.turnOffVisibility()
+                stopNow()
                 return START_NOT_STICKY
             }
             ACTION_ACCEPT -> Hub.pendingOffer.value?.let { Hub.decide(it, true, false) }
             ACTION_REJECT -> Hub.pendingOffer.value?.let { Hub.decide(it, false, false) }
             else -> {
                 goForeground()
-                Hub.startNetworking()
+                handler.removeCallbacks(ticker)
+                handler.post(ticker)
             }
         }
-        return START_STICKY
+        return START_NOT_STICKY
+    }
+
+    fun stopNow() {
+        handler.removeCallbacks(ticker)
+        try { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) } catch (_: Exception) {}
+        stopSelf()
     }
 
     override fun onDestroy() {
         handler.removeCallbacks(ticker)
         instance = null
-        Hub.stopNetworking()
+        Hub.refresh()
         super.onDestroy()
     }
 
@@ -103,15 +118,9 @@ class HizliService : Service() {
 
     private fun createChannels() {
         val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(
-            NotificationChannel(CH_STATUS, "Arka plan durumu", NotificationManager.IMPORTANCE_LOW)
-        )
-        nm.createNotificationChannel(
-            NotificationChannel(CH_OFFER, "Gelen dosya istekleri", NotificationManager.IMPORTANCE_HIGH)
-        )
-        nm.createNotificationChannel(
-            NotificationChannel(CH_DONE, "Tamamlanan aktarımlar", NotificationManager.IMPORTANCE_DEFAULT)
-        )
+        nm.createNotificationChannel(NotificationChannel(CH_STATUS, "Görünürlük ve ilerleme", NotificationManager.IMPORTANCE_LOW))
+        nm.createNotificationChannel(NotificationChannel(CH_OFFER, "Gelen dosya istekleri", NotificationManager.IMPORTANCE_HIGH))
+        nm.createNotificationChannel(NotificationChannel(CH_DONE, "Tamamlanan aktarımlar", NotificationManager.IMPORTANCE_DEFAULT))
     }
 
     private fun openAppPi(): PendingIntent = PendingIntent.getActivity(
@@ -129,23 +138,25 @@ class HizliService : Service() {
     private fun statusNotification(): Notification {
         val active = Hub.transfers.value.filter { !it.finished }
         val b = NotificationCompat.Builder(this, CH_STATUS)
-            .setSmallIcon(R.drawable.ic_stat)
+            .setSmallIcon(R.drawable.ic_tile)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setContentIntent(openAppPi())
-            .addAction(0, "Kapat", servicePi(ACTION_STOP, 10))
         if (active.isEmpty()) {
-            b.setContentTitle("HızlıAktar açık")
-                .setContentText("Yakındaki cihazlardan dosya alabilirsin")
+            val text = if (Prefs.alwaysVisible) "Yakındaki cihazlar sana dosya gönderebilir"
+            else "${Hub.visibleMinutesLeft()} dakika sonra kendiliğinden kapanır"
+            b.setContentTitle("HızlıAktar görünür")
+                .setContentText(text)
+                .addAction(0, "Görünmez ol", servicePi(ACTION_STOP, 10))
         } else {
             val total = active.sumOf { it.total }
             val done = active.sumOf { it.doneBytes }
             val speed = active.sumOf { it.speed() }
             val pct = if (total > 0) (done * 100 / total).toInt() else 0
-            val what = if (active.any { it.incoming }) "Dosya alınıyor" else "Dosya gönderiliyor"
-            b.setContentTitle("$what… %$pct")
-                .setContentText("${fmtSize(done)} / ${fmtSize(total)} · ${fmtSpeed(speed)}")
+            val what = if (active.any { it.incoming }) "Alınıyor" else "Gönderiliyor"
+            b.setContentTitle("$what, %$pct")
+                .setContentText("${fmtSize(done)} / ${fmtSize(total)}, ${fmtSpeed(speed)}")
                 .setProgress(100, pct, false)
         }
         return b.build()
@@ -153,9 +164,9 @@ class HizliService : Service() {
 
     fun showOffer(o: IncomingOffer) {
         val n = NotificationCompat.Builder(this, CH_OFFER)
-            .setSmallIcon(R.drawable.ic_stat)
+            .setSmallIcon(R.drawable.ic_tile)
             .setContentTitle("${o.senderName} dosya göndermek istiyor")
-            .setContentText("${o.files.size} dosya · ${fmtSize(o.total)}")
+            .setContentText("${o.files.size} dosya, ${fmtSize(o.total)}")
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setAutoCancel(true)
@@ -173,16 +184,12 @@ class HizliService : Service() {
     fun onTransferFinished(t: Transfer) {
         handler.post {
             val title = when {
-                t.success && t.incoming -> "📥 ${t.count} dosya alındı"
-                t.success -> "📤 ${t.count} dosya gönderildi"
-                t.incoming -> "Dosya alınamadı"
-                else -> "Dosya gönderilemedi"
+                t.success && t.incoming -> "${t.count} dosya alındı"
+                t.success -> "${t.count} dosya gönderildi"
+                t.incoming -> "Dosyalar alınamadı"
+                else -> "Dosyalar gönderilemedi"
             }
-            val text = if (t.success) {
-                "${t.peerName} · ${fmtSize(t.total)} · ort. ${fmtSpeed(t.speed())}"
-            } else {
-                "${t.peerName}: ${t.error ?: "hata"}"
-            }
+            val text = if (t.success) "${t.peerName}, ${fmtSize(t.total)}" else "${t.peerName}: ${t.error ?: "bağlantı koptu"}"
             val pi = if (t.incoming && t.success) {
                 PendingIntent.getActivity(
                     this, 20,
@@ -191,14 +198,13 @@ class HizliService : Service() {
                 )
             } else openAppPi()
             val n = NotificationCompat.Builder(this, CH_DONE)
-                .setSmallIcon(R.drawable.ic_stat)
+                .setSmallIcon(R.drawable.ic_tile)
                 .setContentTitle(title)
                 .setContentText(text)
                 .setAutoCancel(true)
                 .setContentIntent(pi)
                 .build()
             notifySafe(NID_DONE_BASE + t.id, n)
-            notifySafe(NID_STATUS, statusNotification())
         }
     }
 

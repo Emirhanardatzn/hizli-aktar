@@ -1,13 +1,17 @@
 package com.emirhan.hizliaktar
 
 import android.annotation.SuppressLint
+import android.content.ComponentName
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.wifi.WifiManager
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
+import android.service.quicksettings.TileService
 import android.util.Log
 import androidx.compose.runtime.mutableStateListOf
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -17,7 +21,12 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
-/** Uygulamanın merkezi: ağ, aktarımlar ve ekrandaki durum burada tutulur. */
+/**
+ * Uygulamanın merkezi: ağ, aktarımlar, görünürlük ve ekrandaki durum.
+ *
+ * Pil kuralı: Ağ yalnızca (a) uygulama ekrandayken, (b) "görünür" modu açıkken ya da
+ * (c) bir aktarım sürerken çalışır. Arka plan servisi (bildirim) yalnızca (b) ve (c)'de vardır.
+ */
 object Hub {
     lateinit var app: Context
         private set
@@ -30,27 +39,95 @@ object Hub {
     val transfers = MutableStateFlow<List<Transfer>>(emptyList())
     val pendingOffer = MutableStateFlow<IncomingOffer?>(null)
     val selected = mutableStateListOf<SendItem>()
+    val visible = MutableStateFlow(false)
 
     private val nextId = AtomicInteger(1)
     private var wifiLocks: List<WifiManager.WifiLock> = emptyList()
     private var wakeLock: PowerManager.WakeLock? = null
     @Volatile private var networking = false
+    @Volatile private var uiCount = 0
+    private val main = Handler(Looper.getMainLooper())
 
     @Synchronized
     fun init(ctx: Context) {
         if (inited) return
         app = ctx.applicationContext
         Prefs.init(app)
+        HistoryStore.init(app)
         discovery = Discovery(app)
         server = TransferServer(app)
         inited = true
+        visible.value = isVisible()
     }
+
+    // ───────────── Görünürlük ve yaşam döngüsü ─────────────
+
+    fun isVisible(): Boolean = Prefs.alwaysVisible || System.currentTimeMillis() < Prefs.visibleUntil
+
+    fun visibleMinutesLeft(): Int =
+        ((Prefs.visibleUntil - System.currentTimeMillis()) / 60_000L + 1).toInt().coerceAtLeast(0)
+
+    fun hasActiveTransfers(): Boolean = transfers.value.any { !it.finished }
+
+    fun needsBackground(): Boolean = isVisible() || hasActiveTransfers()
+
+    fun onUiStart() {
+        uiCount++
+        main.removeCallbacks(idleCheck)
+        startNetworking()
+        discovery.setLowPower(false)
+        refresh()
+    }
+
+    fun onUiStop() {
+        uiCount = (uiCount - 1).coerceAtLeast(0)
+        if (uiCount == 0) {
+            discovery.setLowPower(true)
+            main.postDelayed(idleCheck, 3000)
+        }
+    }
+
+    private val idleCheck = Runnable { refresh() }
+
+    /** Gerekenleri aç, gereksizleri kapat. */
+    fun refresh() {
+        val vis = isVisible()
+        visible.value = vis
+        val needBg = vis || hasActiveTransfers()
+        if (needBg) {
+            startNetworking()
+            if (HizliService.instance == null) HizliService.start(app)
+        } else {
+            HizliService.instance?.stopNow()
+            if (uiCount == 0) stopNetworking()
+        }
+        try { TileService.requestListeningState(app, ComponentName(app, HizliTile::class.java)) } catch (_: Exception) {}
+    }
+
+    fun setVisibleFor(minutes: Int) {
+        Prefs.visibleUntil = System.currentTimeMillis() + minutes * 60_000L
+        refresh()
+    }
+
+    fun setAlwaysVisible(on: Boolean) {
+        Prefs.alwaysVisible = on
+        if (!on) Prefs.visibleUntil = 0
+        refresh()
+    }
+
+    fun turnOffVisibility() {
+        Prefs.alwaysVisible = false
+        Prefs.visibleUntil = 0
+        refresh()
+    }
+
+    // ───────────── Ağ ─────────────
 
     private var wifiCb: ConnectivityManager.NetworkCallback? = null
 
     /**
      * Uygulama internete ihtiyaç duymaz; Wi-Fi'ın interneti olmasa bile (PC ağı, hotspot)
-     * tüm bağlantılarımızı Wi-Fi üzerinden yapalım. Yoksa Android mobil veriye yönlendiriyor.
+     * bağlantılarımızı Wi-Fi üzerinden yapalım. Yoksa Android mobil veriye yönlendiriyor.
      */
     private fun startWifiWatch() {
         if (wifiCb != null) return
@@ -117,35 +194,45 @@ object Hub {
 
     @Synchronized
     fun stopNetworking() {
+        if (!networking) return
         networking = false
         stopWifiWatch()
         discovery.stop()
         server.stop()
+        ShareServer.stop()
     }
 
     fun helloJson(): JSONObject = JSONObject()
         .put("t", "hello").put("id", Prefs.deviceId).put("name", Prefs.deviceName)
         .put("os", "android").put("port", Proto.TCP_PORT)
 
+    // ───────────── Aktarımlar ─────────────
+
     fun newTransfer(incoming: Boolean, peer: String, total: Long, count: Int): Transfer {
         val t = Transfer(nextId.getAndIncrement(), incoming, peer, total, count)
         transfers.update { listOf(t) + it }
         updateLocks()
+        // Aktarım sürerken uygulama arka plana atılsa da devam etsin
+        main.post { if (HizliService.instance == null) HizliService.start(app) }
         return t
     }
 
     fun onFinished(t: Transfer) {
         updateLocks()
         transfers.update { it.toList() }
+        HistoryStore.add(t.incoming, t.peerName, t.success, t.files.toList())
         HizliService.instance?.onTransferFinished(t)
+        main.postDelayed({ refresh() }, 1500)
     }
 
     fun clearFinished() {
         transfers.update { l -> l.filter { !it.finished } }
     }
 
-    fun sendTo(peer: Peer, items: List<SendItem>) {
-        thread(isDaemon = true, name = "send") { TransferClient.send(app, peer, items) }
+    fun sendTo(peers: List<Peer>, items: List<SendItem>) {
+        peers.forEach { p ->
+            thread(isDaemon = true, name = "send") { TransferClient.send(app, p, items) }
+        }
     }
 
     /** Karşı taraf dosya göndermek istediğinde kullanıcıya sorar (en fazla 2 dk bekler). */
@@ -155,7 +242,7 @@ object Hub {
         val answered = o.latch.await(120, TimeUnit.SECONDS)
         if (pendingOffer.value === o) pendingOffer.value = null
         HizliService.instance?.cancelOffer()
-        if (answered && o.accepted && o.always) Prefs.trust(o.senderId)
+        if (answered && o.accepted && o.always) Prefs.trust(o.senderId, o.senderName)
         return answered && o.accepted
     }
 
