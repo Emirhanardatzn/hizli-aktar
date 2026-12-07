@@ -3,6 +3,7 @@ package com.emirhan.hizliaktar
 import android.Manifest
 import android.app.StatusBarManager
 import android.content.ActivityNotFoundException
+import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -10,6 +11,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.view.WindowManager
 import android.webkit.MimeTypeMap
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -22,10 +24,17 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -39,15 +48,20 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -59,6 +73,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -72,6 +87,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
@@ -79,12 +95,14 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import com.google.zxing.BarcodeFormat
@@ -99,8 +117,6 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import kotlin.concurrent.thread
-
-enum class Screen { Home, History, Settings, Share }
 
 class MainActivity : ComponentActivity() {
 
@@ -138,11 +154,14 @@ class MainActivity : ComponentActivity() {
         handleIntent(intent)
     }
 
-    /** Galeriden "Paylaş → HızlıAktar" ile gelen dosyalar. */
+    /** Başka uygulamadan "Paylaş → HızlıAktar": dosya, fotoğraf ya da link/yazı. */
     private fun handleIntent(i: Intent?) {
         when (i?.action) {
-            Intent.ACTION_SEND ->
-                IntentCompat.getParcelableExtra(i, Intent.EXTRA_STREAM, Uri::class.java)?.let { addUris(listOf(it)) }
+            Intent.ACTION_SEND -> {
+                val u = IntentCompat.getParcelableExtra(i, Intent.EXTRA_STREAM, Uri::class.java)
+                if (u != null) addUris(listOf(u))
+                else i.getStringExtra(Intent.EXTRA_TEXT)?.takeIf { it.isNotBlank() }?.let { Hub.pendingText.value = it.trim() }
+            }
             Intent.ACTION_SEND_MULTIPLE ->
                 IntentCompat.getParcelableArrayListExtra(i, Intent.EXTRA_STREAM, Uri::class.java)?.let { addUris(it) }
         }
@@ -152,7 +171,6 @@ class MainActivity : ComponentActivity() {
         if (uris.isEmpty()) return
         thread(isDaemon = true) {
             val items = uris.mapNotNull { u ->
-                // Geçmişten "yeniden gönder" diyebilmek için okuma iznini kalıcı yapmayı dene
                 try { contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
                 resolve(u)
             }
@@ -193,60 +211,98 @@ class MainActivity : ComponentActivity() {
 
 // ───────────────────────── Uygulama kabuğu ─────────────────────────
 
-@Composable
-fun App(act: MainActivity) {
-    var screen by remember { mutableStateOf(Screen.Home) }
-    val offer by Hub.pendingOffer.collectAsState()
-    val back: () -> Unit = {
-        if (screen == Screen.Share) ShareServer.stop()
-        screen = Screen.Home
-    }
-    BackHandler(enabled = screen != Screen.Home) { back() }
-
-    Box(Modifier.fillMaxSize().background(Ha.bg)) {
-        AnimatedContent(
-            targetState = screen,
-            transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(140)) },
-            label = "screen",
-        ) { s ->
-            when (s) {
-                Screen.Home -> HomeScreen(act) { screen = it }
-                Screen.History -> HistoryScreen(onBack = back, onResend = { screen = Screen.Home })
-                Screen.Settings -> SettingsScreen(onBack = back)
-                Screen.Share -> ShareScreen(onBack = back)
-            }
-        }
-    }
-    offer?.let { OfferDialog(it) }
-}
-
 fun toast(ctx: android.content.Context, msg: String) = Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
 
 private fun offlinePermission(): String =
     if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES else Manifest.permission.ACCESS_FINE_LOCATION
 
+/** Yüzen çubukların altında içerik görünsün diye listeye eklenen alt boşluk. */
+private val BottomRoom = 120.dp
+
 @Composable
-fun TopBar(title: String, onBack: () -> Unit, trailing: @Composable () -> Unit = {}) {
-    Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconAction(Icons.Back, "Geri", onBack)
-        Spacer(Modifier.width(14.dp))
-        Text(title, style = Type.heading, color = Ha.ink, modifier = Modifier.weight(1f))
+fun App(act: MainActivity) {
+    var tab by remember { mutableIntStateOf(0) }
+    var sharing by remember { mutableStateOf(false) }
+    val offer by Hub.pendingOffer.collectAsState()
+    val glass = rememberGlass()
+
+    BackHandler(enabled = sharing || tab != 0) {
+        if (sharing) {
+            ShareServer.stop()
+            sharing = false
+        } else tab = 0
+    }
+
+    CompositionLocalProvider(LocalGlass provides glass) {
+        Box(Modifier.fillMaxSize()) {
+            // Camların arkasında bulanık görünecek her şey
+            Backdrop(Modifier.fillMaxSize().glassSource(glass)) {
+                AnimatedContent(
+                    targetState = if (sharing) 3 else tab,
+                    transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(140)) },
+                    label = "screen",
+                ) { s ->
+                    when (s) {
+                        0 -> HomeScreen(act, onShare = { sharing = true })
+                        1 -> HistoryScreen(onResend = { tab = 0 })
+                        2 -> SettingsScreen()
+                        else -> ShareScreen(onBack = { ShareServer.stop(); sharing = false })
+                    }
+                }
+                // Üstte durum çubuğunun altına kayan içerik için yumuşak geçiş
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 18.dp)
+                        .background(Brush.verticalGradient(listOf(Ha.bg.copy(alpha = 0.92f), Ha.bg.copy(alpha = 0f)))),
+                )
+            }
+
+            AnimatedVisibility(
+                !sharing,
+                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 14.dp),
+                enter = slideInVertically { it } + fadeIn(),
+                exit = slideOutVertically { it } + fadeOut(),
+            ) {
+                GlassTabBar(tab, { tab = it })
+            }
+        }
+        offer?.let { OfferDialog(it) }
+    }
+}
+
+@Composable
+fun ScreenTitle(title: String, subtitle: String? = null, trailing: @Composable () -> Unit = {}) {
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = Type.title, color = Ha.ink)
+            if (subtitle != null) Text(subtitle, style = Type.caption, color = Ha.slate, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
         trailing()
     }
 }
 
-// ───────────────────────── Ana ekran ─────────────────────────
+@Composable
+private fun screenPadding(): PaddingValues {
+    val top = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
+    return PaddingValues(start = 20.dp, end = 20.dp, top = top + 8.dp, bottom = BottomRoom + 30.dp)
+}
+
+// ───────────────────────── Gönder ─────────────────────────
 
 @Composable
-fun HomeScreen(act: MainActivity, go: (Screen) -> Unit) {
+fun HomeScreen(act: MainActivity, onShare: () -> Unit) {
     val ctx = LocalContext.current
     val peersMap by Hub.discovery.peers.collectAsState()
+    val scanning by Hub.discovery.scanning.collectAsState()
     val transfers by Hub.transfers.collectAsState()
+    val pendingText by Hub.pendingText.collectAsState()
     val offlineState by OfflineLink.state.collectAsState()
     val offlineOn by OfflineLink.connected.collectAsState()
     val sel = remember { mutableStateListOf<String>() }
     var tick by remember { mutableIntStateOf(0) }
     var showIp by remember { mutableStateOf(false) }
+    var showText by remember { mutableStateOf(false) }
     val paired = remember { Prefs.pairedPc }
 
     LaunchedEffect(Unit) {
@@ -270,15 +326,18 @@ fun HomeScreen(act: MainActivity, go: (Screen) -> Unit) {
     }
 
     val peers = peersMap.values.sortedBy { it.name.lowercase() }
-    val hasFiles = Hub.selected.isNotEmpty()
+    val hasContent = Hub.selected.isNotEmpty() || pendingText != null
+    val spin = rememberInfiniteTransition(label = "spin")
+    val angle by spin.animateFloat(0f, 360f, infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart), label = "a")
 
     fun send(list: List<Peer>) {
-        if (!hasFiles) {
+        if (!hasContent) {
             toast(ctx, "Önce ne göndereceğini seç")
             return
         }
-        Hub.sendTo(list, Hub.selected.toList())
+        Hub.sendTo(list, Hub.selected.toList(), pendingText)
         Hub.selected.clear()
+        Hub.pendingText.value = null
         sel.clear()
         toast(ctx, if (list.size == 1) "${list[0].name} cihazına gönderiliyor" else "${list.size} cihaza gönderiliyor")
     }
@@ -289,65 +348,74 @@ fun HomeScreen(act: MainActivity, go: (Screen) -> Unit) {
 
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
-            Modifier.fillMaxSize().safeDrawingPadding(),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = if (sel.isNotEmpty()) 120.dp else 36.dp),
+            Modifier.fillMaxSize(),
+            contentPadding = screenPadding(),
             verticalArrangement = Arrangement.spacedBy(26.dp),
         ) {
-            // Başlık
             item {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier.size(44.dp).background(Ha.lake, RoundedCornerShape(14.dp)),
-                        contentAlignment = Alignment.Center,
-                    ) { Icon(Icons.Mark, null, tint = Ha.onLake, modifier = Modifier.size(24.dp)) }
-                    Spacer(Modifier.width(14.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("HızlıAktar", style = Type.title.copy(fontSize = 26.sp, lineHeight = 30.sp), color = Ha.ink)
-                        Text("${Prefs.deviceName} olarak görünüyorsun", style = Type.caption, color = Ha.slate, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    IconAction(Icons.History, "Geçmiş") { go(Screen.History) }
-                    Spacer(Modifier.width(8.dp))
-                    IconAction(Icons.Sliders, "Ayarlar") { go(Screen.Settings) }
+                ScreenTitle("HızlıAktar", "${Prefs.deviceName} olarak görünüyorsun") {
+                    GlassIconButton(Icons.Refresh, "Yenile", rotation = if (scanning) angle else 0f) { Hub.refreshPeers() }
                 }
             }
 
-            // Ne göndereceksin?
             item {
                 Column {
                     SectionTitle("Ne göndereceksin?")
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         PickTile(Icons.Image, "Fotoğraf ve video", Modifier.weight(1f)) {
                             mediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
                         }
                         PickTile(Icons.Folder, "Dosya", Modifier.weight(1f)) { filePicker.launch(arrayOf("*/*")) }
+                        PickTile(Icons.Text, "Yazı veya link", Modifier.weight(1f)) { showText = true }
                     }
-                    AnimatedVisibility(hasFiles) {
+                    AnimatedVisibility(hasContent) {
                         Card(Modifier.padding(top = 12.dp)) {
-                            LazyRow(
-                                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                items(Hub.selected.toList(), key = { it.uri.toString() }) { item ->
-                                    Thumb(item) { Hub.selected.remove(item) }
+                            if (Hub.selected.isNotEmpty()) {
+                                LazyRow(
+                                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    items(Hub.selected.toList(), key = { it.uri.toString() }) { item ->
+                                        Thumb(item) { Hub.selected.remove(item) }
+                                    }
+                                }
+                            }
+                            pendingText?.let { t ->
+                                Row(
+                                    Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    RoundIcon(if (isUrl(t)) Icons.Globe else Icons.Text, size = 34.dp)
+                                    Text(
+                                        t, style = Type.body, color = Ha.ink, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
+                                    )
+                                    Box(
+                                        Modifier.size(28.dp).liquidClick(CircleShape) { Hub.pendingText.value = null }.background(Ha.lakeSoft),
+                                        contentAlignment = Alignment.Center,
+                                    ) { Icon(Icons.Close, "Kaldır", tint = Ha.lake, modifier = Modifier.size(13.dp)) }
                                 }
                             }
                             Row(Modifier.padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    "${Hub.selected.size} dosya, ${fmtSize(Hub.selected.sumOf { it.size })}",
-                                    style = Type.caption, color = Ha.slate, modifier = Modifier.weight(1f),
-                                )
-                                TextAction("Temizle") { Hub.selected.clear() }
+                                val parts = buildList {
+                                    if (Hub.selected.isNotEmpty()) add("${Hub.selected.size} dosya, ${fmtSize(Hub.selected.sumOf { it.size })}")
+                                    if (pendingText != null) add(if (isUrl(pendingText!!)) "1 link" else "1 yazı")
+                                }
+                                Text(parts.joinToString(" ve "), style = Type.caption, color = Ha.slate, modifier = Modifier.weight(1f))
+                                TextAction("Temizle") {
+                                    Hub.selected.clear()
+                                    Hub.pendingText.value = null
+                                }
                             }
                         }
                     }
                 }
             }
 
-            // Yakındakiler
             item {
                 Column {
-                    SectionTitle("Yakındakiler") {
-                        if (peers.size > 1) Text("Birden fazla seçmek için basılı tut", style = Type.caption, color = Ha.slate)
+                    SectionTitle(if (scanning) "Yakındakiler aranıyor…" else "Yakındakiler") {
+                        if (peers.size > 1) Text("Basılı tut: birden fazla seç", style = Type.caption, color = Ha.slate)
                     }
                     Card {
                         if (peers.isEmpty()) {
@@ -355,7 +423,7 @@ fun HomeScreen(act: MainActivity, go: (Screen) -> Unit) {
                                 Text("Yakında kimse görünmüyor", style = Type.bodyStrong, color = Ha.ink)
                                 Spacer(Modifier.height(4.dp))
                                 Text(
-                                    "Diğer cihazda HızlıAktar'ı aç. Aynı Wi-Fi'da ya da internetsiz bağlantıda olmanız gerekiyor.",
+                                    "Diğer cihazda HızlıAktar'ı aç. Aynı Wi-Fi'da olmanız ya da internetsiz bağlanman gerekiyor. Sağ üstteki yenile tuşu ağı da tarar.",
                                     style = Type.caption, color = Ha.slate,
                                 )
                             }
@@ -363,14 +431,13 @@ fun HomeScreen(act: MainActivity, go: (Screen) -> Unit) {
                         }
                         peers.forEachIndexed { i, p ->
                             if (i > 0) Divider()
-                            val selected = p.id in sel
                             ListRow(
                                 title = p.name,
                                 subtitle = (if (p.os == "windows") "Windows bilgisayar" else "Android telefon") +
                                     if (Prefs.isTrusted(p.id)) ", cihazın" else "",
-                                leading = { Avatar(p.name, p.os, selected) },
+                                leading = { Avatar(p.name, p.os, p.id in sel) },
                                 trailing = {
-                                    if (sel.isEmpty() && hasFiles) Text("Gönder", style = Type.button.copy(fontSize = 14.sp), color = Ha.lake)
+                                    if (sel.isEmpty() && hasContent) Text("Gönder", style = Type.button.copy(fontSize = 14.sp), color = Ha.lake)
                                 },
                                 onLongClick = { toggle(p.id) },
                                 onClick = { if (sel.isNotEmpty()) toggle(p.id) else send(listOf(p)) },
@@ -382,9 +449,7 @@ fun HomeScreen(act: MainActivity, go: (Screen) -> Unit) {
                                 title = "${paired.name} ile doğrudan bağlan",
                                 subtitle = offlineState.ifEmpty { "Aynı Wi-Fi'da değilseniz. İnternetin kesilmez." },
                                 leading = { RoundIcon(Icons.Signal, highlight = offlineOn) },
-                                trailing = {
-                                    if (OfflineLink.isActive) TextAction("Kes") { OfflineLink.disconnect(ctx) }
-                                },
+                                trailing = { if (OfflineLink.isActive) TextAction("Kes") { OfflineLink.disconnect(ctx) } },
                                 onClick = { if (!OfflineLink.isActive) offlinePerm.launch(arrayOf(offlinePermission())) },
                             )
                         }
@@ -395,10 +460,10 @@ fun HomeScreen(act: MainActivity, go: (Screen) -> Unit) {
                             leading = { RoundIcon(Icons.Globe) },
                             trailing = { Icon(Icons.Chevron, null, tint = Ha.slate, modifier = Modifier.size(18.dp)) },
                             onClick = {
-                                if (!hasFiles) toast(ctx, "Önce ne paylaşacağını seç")
+                                if (Hub.selected.isEmpty()) toast(ctx, "Önce paylaşacağın dosyaları seç")
                                 else {
                                     ShareServer.start(ctx, Hub.selected.toList())
-                                    go(Screen.Share)
+                                    onShare()
                                 }
                             },
                         )
@@ -409,7 +474,6 @@ fun HomeScreen(act: MainActivity, go: (Screen) -> Unit) {
                 }
             }
 
-            // Aktarımlar
             if (transfers.isNotEmpty()) {
                 item {
                     Column {
@@ -428,37 +492,42 @@ fun HomeScreen(act: MainActivity, go: (Screen) -> Unit) {
             }
         }
 
-        // Çoklu gönderim çubuğu
+        // Çoklu gönderim: sekme çubuğunun üstünde yüzen cam kapsül
         AnimatedVisibility(
             sel.isNotEmpty(),
-            modifier = Modifier.align(Alignment.BottomCenter),
-            enter = slideInVertically { it } + fadeIn(),
-            exit = slideOutVertically { it } + fadeOut(),
+            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 96.dp),
+            enter = scaleIn(initialScale = 0.85f) + fadeIn(),
+            exit = scaleOut(targetScale = 0.85f) + fadeOut(),
         ) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .background(Ha.bg)
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                PrimaryButton("${sel.size} cihaza gönder", Modifier.weight(1f), icon = Icons.Mark, enabled = hasFiles) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                GlassButton("${sel.size} cihaza gönder", icon = Icons.Mark, tint = Ha.lake.copy(alpha = 0.85f), enabled = hasContent) {
                     send(peers.filter { it.id in sel })
                 }
-                QuietButton("Vazgeç") { sel.clear() }
+                GlassButton("Vazgeç") { sel.clear() }
             }
         }
     }
 
     if (showIp) {
-        IpDialog(onDismiss = { showIp = false }) { ip ->
+        TextDialog(
+            "IP adresiyle ekle", "Bilgisayardaki HızlıAktar penceresinin üstünde IP adresi yazar.",
+            "", "Ekle", placeholder = "192.168.1.20", onDismiss = { showIp = false },
+        ) { ip ->
             showIp = false
             thread(isDaemon = true) {
                 val p = Hub.discovery.probe(ip)
                 act.runOnUiThread { toast(ctx, if (p != null) "${p.name} eklendi" else "$ip adresinde HızlıAktar bulunamadı") }
             }
+        }
+    }
+    if (showText) {
+        TextDialog(
+            "Yazı veya link", "Link gönderirsen karşı tarafta tarayıcıda açılır, yazı gönderirsen panoya kopyalanır.",
+            pendingText ?: "", "Ekle", placeholder = "https://…", multiline = true, offerPaste = true,
+            onDismiss = { showText = false },
+        ) { v ->
+            Hub.pendingText.value = v
+            showText = false
         }
     }
 }
@@ -479,11 +548,11 @@ fun PickTile(icon: ImageVector, label: String, modifier: Modifier, onClick: () -
             .liquidClick(CardShape, onClick = onClick)
             .background(Ha.surface)
             .border(1.dp, Ha.edge, CardShape)
-            .padding(16.dp),
+            .padding(14.dp),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
-        RoundIcon(icon, size = 42.dp)
-        Text(label, style = Type.bodyStrong, color = Ha.ink)
+        RoundIcon(icon, size = 40.dp)
+        Text(label, style = Type.bodyStrong.copy(fontSize = 14.sp, lineHeight = 18.sp), color = Ha.ink, maxLines = 2)
     }
 }
 
@@ -535,20 +604,31 @@ fun TransferRow(t: Transfer) {
     Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
         RoundIcon(if (t.incoming) Icons.ArrowDown else Icons.ArrowUp, size = 40.dp)
         Column(Modifier.weight(1f).padding(start = 14.dp)) {
+            val what = if (t.count == 0) (if (isUrl(t.text ?: "")) "link" else "yazı") else ""
             Text(
-                if (t.incoming) "${t.peerName} gönderiyor" else "${t.peerName} cihazına",
+                when {
+                    t.incoming && t.count == 0 -> "${t.peerName} bir $what gönderdi"
+                    t.incoming -> "${t.peerName} gönderiyor"
+                    t.count == 0 -> "${t.peerName} cihazına $what"
+                    else -> "${t.peerName} cihazına"
+                },
                 style = Type.bodyStrong, color = Ha.ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             when {
                 !t.finished -> {
-                    Spacer(Modifier.height(8.dp))
-                    Progress(t.fraction)
-                    Spacer(Modifier.height(6.dp))
+                    if (t.count > 0) {
+                        Spacer(Modifier.height(8.dp))
+                        Progress(t.fraction)
+                        Spacer(Modifier.height(6.dp))
+                    }
                     Text(
                         t.status ?: "%${(t.fraction * 100).toInt()}, ${fmtSize(t.doneBytes)} / ${fmtSize(t.total)}, ${fmtSpeed(t.speed())}",
                         style = Type.caption, color = Ha.slate,
                     )
                 }
+                t.success && t.count == 0 -> Text(
+                    if (t.incoming) "Panoya kopyalandı" else "Gönderildi", style = Type.caption, color = Ha.moss,
+                )
                 t.success -> Text(
                     "${t.count} dosya, ${fmtSize(t.total)}, ortalama ${fmtSpeed(t.speed())}",
                     style = Type.caption, color = Ha.moss,
@@ -556,6 +636,7 @@ fun TransferRow(t: Transfer) {
                 else -> Text(t.error ?: "Bağlantı koptu", style = Type.caption, color = Ha.danger)
             }
         }
+        if (!t.finished) TextAction("Durdur", color = Ha.danger) { Hub.cancel(t) }
     }
 }
 
@@ -574,19 +655,19 @@ private fun dayLabel(time: Long): String {
 private fun clock(time: Long): String = SimpleDateFormat("HH:mm", Locale("tr")).format(Date(time))
 
 @Composable
-fun HistoryScreen(onBack: () -> Unit, onResend: () -> Unit) {
+fun HistoryScreen(onResend: () -> Unit) {
     val ctx = LocalContext.current
     val list by HistoryStore.entries.collectAsState()
     var open by remember { mutableStateOf<Long?>(null) }
     val groups = list.groupBy { dayLabel(it.time) }
 
     LazyColumn(
-        Modifier.fillMaxSize().safeDrawingPadding(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 36.dp),
+        Modifier.fillMaxSize(),
+        contentPadding = screenPadding(),
         verticalArrangement = Arrangement.spacedBy(22.dp),
     ) {
         item {
-            TopBar("Geçmiş", onBack) {
+            ScreenTitle("Geçmiş") {
                 if (list.isNotEmpty()) TextAction("Temizle", color = Ha.danger) { HistoryStore.clear() }
             }
         }
@@ -682,7 +763,7 @@ private fun openFile(ctx: android.content.Context, f: HistoryFile) {
 // ───────────────────────── Ayarlar ─────────────────────────
 
 @Composable
-fun SettingsScreen(onBack: () -> Unit) {
+fun SettingsScreen() {
     val ctx = LocalContext.current
     val visible by Hub.visible.collectAsState()
     val offlineState by OfflineLink.state.collectAsState()
@@ -696,6 +777,7 @@ fun SettingsScreen(onBack: () -> Unit) {
         while (true) {
             delay(1000)
             tick++
+            if (tick % 3 == 0) trusted = Prefs.trustedDevices()
         }
     }
 
@@ -716,11 +798,11 @@ fun SettingsScreen(onBack: () -> Unit) {
     }
 
     LazyColumn(
-        Modifier.fillMaxSize().safeDrawingPadding(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 36.dp),
+        Modifier.fillMaxSize(),
+        contentPadding = screenPadding(),
         verticalArrangement = Arrangement.spacedBy(24.dp),
     ) {
-        item { TopBar("Ayarlar", onBack) }
+        item { ScreenTitle("Ayarlar") }
 
         item {
             Column {
@@ -786,7 +868,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                     Divider()
                     ListRow(
                         title = "Gelen dosyalar",
-                        subtitle = "İndirilenler klasöründe, HizliAktar içinde",
+                        subtitle = "İndirilenler klasöründe, HizliAktar içinde. Klasörler yapısıyla gelir.",
                         trailing = { Icon(Icons.Chevron, null, tint = Ha.slate, modifier = Modifier.size(18.dp)) },
                         onClick = {
                             try {
@@ -846,7 +928,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 SectionTitle("Cihazlarım")
                 Card {
                     Text(
-                        "Bu cihazlardan gelen dosyalar sormadan alınır.",
+                        "Bu cihazlarla aktarım şifreli ve doğrulanmış gider, gelen dosyalar sormadan alınır.",
                         style = Type.caption, color = Ha.slate,
                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 4.dp),
                     )
@@ -919,11 +1001,17 @@ fun ShareScreen(onBack: () -> Unit) {
         ShareServer.startHotspot(ctx)
     }
     LazyColumn(
-        Modifier.fillMaxSize().safeDrawingPadding(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 36.dp),
+        Modifier.fillMaxSize(),
+        contentPadding = screenPadding(),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        item { TopBar("QR ile paylaş", onBack) }
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                GlassIconButton(Icons.Back, "Geri", onClick = onBack)
+                Spacer(Modifier.width(14.dp))
+                Text("QR ile paylaş", style = Type.heading, color = Ha.ink)
+            }
+        }
         item {
             Text(
                 "Karşındaki kişi telefonunun kamerasıyla okutsun, dosyalar tarayıcıda açılır. Bir şey kurması gerekmez, iPhone'da da çalışır.",
@@ -985,36 +1073,46 @@ fun ShareScreen(onBack: () -> Unit) {
                 }
             }
         }
-        item { PrimaryButton("Paylaşımı bitir", Modifier.fillMaxWidth(), onClick = onBack) }
+        item { GlassButton("Paylaşımı bitir", Modifier.fillMaxWidth(), tint = Ha.lake.copy(alpha = 0.85f), onClick = onBack) }
     }
 }
 
 // ───────────────────────── Diyaloglar ─────────────────────────
 
+/** Cam pencere: Android 12+ arkasını bulanıklaştırır, eski sürümlerde koyulaştırır. */
 @Composable
 fun Sheet(onDismiss: () -> Unit, dismissable: Boolean = true, content: @Composable () -> Unit) {
     Dialog(
         onDismissRequest = { if (dismissable) onDismiss() },
         properties = DialogProperties(dismissOnBackPress = dismissable, dismissOnClickOutside = dismissable),
     ) {
-        val shape = RoundedCornerShape(28.dp)
+        val view = LocalView.current
+        LaunchedEffect(Unit) {
+            if (Build.VERSION.SDK_INT >= 31) {
+                (view.parent as? DialogWindowProvider)?.window?.let { w ->
+                    w.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                    w.attributes = w.attributes.apply { blurBehindRadius = 48 }
+                    w.setDimAmount(0.18f)
+                }
+            }
+        }
+        val shape = RoundedCornerShape(30.dp)
         Column(
             Modifier
                 .fillMaxWidth()
-                .clip(shape)
-                .background(Ha.surfaceHi)
-                .border(1.dp, Ha.edge, shape)
+                .glassSurface(shape, tint = Ha.surfaceHi.copy(alpha = if (canBlur) 0.55f else 0.4f), elevation = 30.dp)
                 .padding(22.dp),
         ) { content() }
     }
 }
 
 @Composable
-fun Field(value: String, onChange: (String) -> Unit, placeholder: String = "") {
+fun Field(value: String, onChange: (String) -> Unit, placeholder: String = "", multiline: Boolean = false) {
     BasicTextField(
         value = value,
         onValueChange = onChange,
-        singleLine = true,
+        singleLine = !multiline,
+        maxLines = if (multiline) 6 else 1,
         textStyle = Type.body.copy(color = Ha.ink),
         cursorBrush = SolidColor(Ha.lake),
         modifier = Modifier.fillMaxWidth(),
@@ -1022,7 +1120,8 @@ fun Field(value: String, onChange: (String) -> Unit, placeholder: String = "") {
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .background(Ha.bg, ControlShape)
+                    .heightIn(min = if (multiline) 96.dp else 0.dp)
+                    .background(Ha.bg.copy(alpha = 0.7f), ControlShape)
                     .border(1.dp, Ha.edge, ControlShape)
                     .padding(horizontal = 16.dp, vertical = 14.dp),
             ) {
@@ -1034,15 +1133,39 @@ fun Field(value: String, onChange: (String) -> Unit, placeholder: String = "") {
 }
 
 @Composable
-fun TextDialog(title: String, sub: String, initial: String, action: String, placeholder: String = "", onDismiss: () -> Unit, onDone: (String) -> Unit) {
+fun TextDialog(
+    title: String,
+    sub: String,
+    initial: String,
+    action: String,
+    placeholder: String = "",
+    multiline: Boolean = false,
+    offerPaste: Boolean = false,
+    onDismiss: () -> Unit,
+    onDone: (String) -> Unit,
+) {
+    val ctx = LocalContext.current
     var v by remember { mutableStateOf(initial) }
     Sheet(onDismiss) {
         Text(title, style = Type.heading, color = Ha.ink)
         Spacer(Modifier.height(4.dp))
         Text(sub, style = Type.caption, color = Ha.slate)
         Spacer(Modifier.height(16.dp))
-        Field(v, { v = it }, placeholder)
-        Spacer(Modifier.height(18.dp))
+        Field(v, { v = it }, placeholder, multiline)
+        if (offerPaste) {
+            Row(Modifier.padding(top = 6.dp)) {
+                TextAction("Panodan yapıştır") {
+                    try {
+                        val cm = ctx.getSystemService(ClipboardManager::class.java)
+                        val t = cm?.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString()
+                        if (!t.isNullOrBlank()) v = t.trim() else toast(ctx, "Panoda yazı yok")
+                    } catch (_: Exception) {
+                        toast(ctx, "Panoya erişilemedi")
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(14.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             QuietButton("Vazgeç", Modifier.weight(1f), onClick = onDismiss)
             PrimaryButton(action, Modifier.weight(1f), enabled = v.isNotBlank()) { onDone(v.trim()) }
@@ -1051,24 +1174,24 @@ fun TextDialog(title: String, sub: String, initial: String, action: String, plac
 }
 
 @Composable
-fun IpDialog(onDismiss: () -> Unit, onDone: (String) -> Unit) {
-    TextDialog(
-        "IP adresiyle ekle",
-        "Bilgisayardaki HızlıAktar penceresinin üstünde IP adresi yazar.",
-        "", "Ekle", placeholder = "192.168.1.20", onDismiss = onDismiss, onDone = onDone,
-    )
-}
-
-@Composable
 fun OfferDialog(o: IncomingOffer) {
     var always by remember(o) { mutableStateOf(false) }
+    val textOnly = o.files.isEmpty()
     Sheet(onDismiss = {}, dismissable = false) {
-        RoundIcon(Icons.ArrowDown, size = 44.dp)
+        RoundIcon(if (textOnly) Icons.Text else Icons.ArrowDown, size = 44.dp)
         Spacer(Modifier.height(14.dp))
-        Text("${o.senderName} sana dosya göndermek istiyor", style = Type.heading, color = Ha.ink)
+        Text(
+            if (textOnly) "${o.senderName} sana ${if (isUrl(o.text ?: "")) "bir link" else "bir yazı"} göndermek istiyor"
+            else "${o.senderName} sana dosya göndermek istiyor",
+            style = Type.heading, color = Ha.ink,
+        )
         Spacer(Modifier.height(4.dp))
-        Text("${o.files.size} dosya, ${fmtSize(o.total)}", style = Type.caption, color = Ha.slate)
-        Spacer(Modifier.height(14.dp))
+        if (!textOnly) Text("${o.files.size} dosya, ${fmtSize(o.total)}", style = Type.caption, color = Ha.slate)
+        Spacer(Modifier.height(12.dp))
+        o.text?.let {
+            Text(it, style = Type.body, color = Ha.ink, maxLines = 4, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(8.dp))
+        }
         o.files.take(5).forEach {
             Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(iconFor(it.first), null, tint = Ha.slate, modifier = Modifier.size(18.dp))
@@ -1077,6 +1200,13 @@ fun OfferDialog(o: IncomingOffer) {
             }
         }
         if (o.files.size > 5) Text("ve ${o.files.size - 5} dosya daha", style = Type.caption, color = Ha.slate)
+        o.code?.let {
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "Doğrulama kodu $it. Gönderenin ekranında da aynısı yazıyorsa güvenli.",
+                style = Type.caption, color = Ha.slate,
+            )
+        }
         Spacer(Modifier.height(12.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Bu cihazdan hep kabul et", style = Type.body, color = Ha.ink, modifier = Modifier.weight(1f))

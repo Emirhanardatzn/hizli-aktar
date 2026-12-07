@@ -55,6 +55,12 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -84,6 +90,14 @@ data class HaColors(
     val danger: Color,
     val track: Color,
     val drop: Color,
+    val glass: Color,       // bulanıklık varken camın dolgusu
+    val glassSolid: Color,  // Android 12 altı: bulanıklık yok, daha dolu buzlu cam
+    val sheen: Float,       // üst kısımdaki ışık parlaması
+    val rimHi: Color,
+    val rimLo: Color,
+    val shadow: Color,
+    val wash1: Color,
+    val wash2: Color,
 )
 
 val LightColors = HaColors(
@@ -100,6 +114,14 @@ val LightColors = HaColors(
     danger = Color(0xFFC2413B),
     track = Color(0xFFD6E0E4),
     drop = Color(0xFF0B6F8F),
+    glass = Color(0x8CF7FAFB),
+    glassSolid = Color(0xE6F7FAFB),
+    sheen = 0.45f,
+    rimHi = Color(0xE6FFFFFF),
+    rimLo = Color(0x2615232D),
+    shadow = Color(0x3315232D),
+    wash1 = Color(0x6684CFE3),
+    wash2 = Color(0x40AFC3F2),
 )
 
 val DarkColors = HaColors(
@@ -116,6 +138,14 @@ val DarkColors = HaColors(
     danger = Color(0xFFF0716A),
     track = Color(0xFF26363F),
     drop = Color(0xFFBFEAF5),
+    glass = Color(0x8C1C2B34),
+    glassSolid = Color(0xF01C2B34),
+    sheen = 0.10f,
+    rimHi = Color(0x4DFFFFFF),
+    rimLo = Color(0x0FFFFFFF),
+    shadow = Color(0x66000000),
+    wash1 = Color(0x4D1E7A96),
+    wash2 = Color(0x33344A8C),
 )
 
 val LocalHa = staticCompositionLocalOf { LightColors }
@@ -190,6 +220,8 @@ object Icons {
     val Eye = icon("eye", "M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12s-3.5 6.5-9.5 6.5S2.5 12 2.5 12z", "M9.5 12a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0")
     val ArrowDown = icon("adown", "M12 5v14", "M6.5 13.5 12 19l5.5-5.5")
     val ArrowUp = icon("aup", "M12 19V5", "M6.5 10.5 12 5l5.5 5.5")
+    val Refresh = icon("refresh", "M19.5 12a7.5 7.5 0 1 1-2.2-5.3", "M19.5 4.5v3h-3")
+    val Text = icon("text", "M5 6.5h14", "M5 11h14", "M5 15.5h9")
 }
 
 fun iconFor(name: String): ImageVector {
@@ -211,6 +243,8 @@ fun Modifier.liquidClick(
     shape: Shape,
     enabled: Boolean = true,
     onLongClick: (() -> Unit)? = null,
+    glass: Boolean = false,
+    glassTint: Color? = null,
     onClick: () -> Unit,
 ): Modifier = composed {
     val scope = rememberCoroutineScope()
@@ -229,6 +263,7 @@ fun Modifier.liquidClick(
             scaleX = scale.value
             scaleY = scale.value
         }
+        .then(if (glass) Modifier.glassSurface(shape, glassTint) else Modifier)
         .clip(shape)
         .drawWithContent {
             drawContent()
@@ -480,4 +515,183 @@ fun Divider() {
 @Composable
 fun ProvideHa(dark: Boolean, content: @Composable () -> Unit) {
     CompositionLocalProvider(LocalHa provides if (dark) DarkColors else LightColors, content = content)
+}
+
+
+// ───────────────────────── Sıvı cam (Liquid Glass) ─────────────────────────
+// Arkadaki içeriği bir katmana kaydedip camın altında bulanıklaştırarak çizer (Android 12+).
+// Daha eski sürümlerde aynı cam, bulanıklık yerine daha dolu bir buzlu dolguyla görünür.
+
+class Glass(val layer: androidx.compose.ui.graphics.layer.GraphicsLayer) {
+    var origin by mutableStateOf(Offset.Zero)
+}
+
+@Composable
+fun rememberGlass(): Glass {
+    val l = androidx.compose.ui.graphics.rememberGraphicsLayer()
+    return remember(l) { Glass(l) }
+}
+
+val LocalGlass = staticCompositionLocalOf<Glass?> { null }
+
+/** Bu öğenin içeriği, üstündeki camların arkasında bulanık görünür. */
+fun Modifier.glassSource(g: Glass): Modifier = this
+    .onGloballyPositioned { g.origin = it.positionInRoot() }
+    .drawWithContent {
+        g.layer.record { this@drawWithContent.drawContent() }
+        drawLayer(g.layer)
+    }
+
+val canBlur: Boolean get() = android.os.Build.VERSION.SDK_INT >= 31
+
+/** Cam yüzey: arkası bulanık, üstü ışık parlamalı, kenarı ince parlak çizgili, altında yumuşak gölge. */
+fun Modifier.glassSurface(shape: Shape, tint: Color? = null, elevation: Dp = 16.dp): Modifier = composed {
+    val c = LocalHa.current
+    val g = LocalGlass.current
+    val blurLayer = androidx.compose.ui.graphics.rememberGraphicsLayer()
+    var pos by remember { mutableStateOf(Offset.Zero) }
+    val blur = g != null && canBlur
+    this
+        .shadow(elevation, shape, clip = false, ambientColor = c.shadow, spotColor = c.shadow)
+        .onGloballyPositioned { pos = it.positionInRoot() }
+        .clip(shape)
+        .drawBehind {
+            if (blur) {
+                val src = g!!
+                blurLayer.renderEffect = androidx.compose.ui.graphics.BlurEffect(
+                    28.dp.toPx(), 28.dp.toPx(), androidx.compose.ui.graphics.TileMode.Clamp,
+                )
+                val o = src.origin - pos
+                blurLayer.record {
+                    translate(o.x, o.y) { drawLayer(src.layer) }
+                }
+                drawLayer(blurLayer)
+            }
+            drawRect(if (blur) c.glass else c.glassSolid)
+            if (tint != null) drawRect(tint)
+            drawRect(Brush.verticalGradient(0f to Color.White.copy(alpha = c.sheen), 0.55f to Color.Transparent))
+        }
+        .border(
+            1.dp,
+            Brush.linearGradient(listOf(c.rimHi, c.rimLo, c.rimHi.copy(alpha = c.rimHi.alpha * 0.4f))),
+            shape,
+        )
+}
+
+/** Uygulamanın arka planı: sakin zemin üstünde, camın kıracağı yumuşak renk lekeleri. */
+@Composable
+fun Backdrop(modifier: Modifier = Modifier, content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit) {
+    val c = Ha
+    Box(
+        modifier
+            .background(c.bg)
+            .drawBehind {
+                val w = size.width
+                val h = size.height
+                drawCircle(
+                    Brush.radialGradient(listOf(c.wash1, Color.Transparent), center = Offset(w * 0.05f, h * 0.02f), radius = w * 0.95f),
+                    radius = w * 0.95f, center = Offset(w * 0.05f, h * 0.02f),
+                )
+                drawCircle(
+                    Brush.radialGradient(listOf(c.wash2, Color.Transparent), center = Offset(w * 1.0f, h * 0.45f), radius = w * 0.8f),
+                    radius = w * 0.8f, center = Offset(w * 1.0f, h * 0.45f),
+                )
+                drawCircle(
+                    Brush.radialGradient(listOf(c.wash1.copy(alpha = c.wash1.alpha * 0.6f), Color.Transparent), center = Offset(w * 0.2f, h * 0.95f), radius = w * 0.7f),
+                    radius = w * 0.7f, center = Offset(w * 0.2f, h * 0.95f),
+                )
+            },
+        content = content,
+    )
+}
+
+/** Cam düğme (kapsül). tint verilirse renkli cam olur. */
+@Composable
+fun GlassButton(
+    text: String,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    tint: Color? = null,
+    enabled: Boolean = true,
+    height: Dp = 50.dp,
+    onClick: () -> Unit,
+) {
+    val c = Ha
+    val fg = when {
+        !enabled -> c.slate
+        tint != null -> c.onLake
+        else -> c.ink
+    }
+    Row(
+        modifier
+            .height(height)
+            .liquidClick(RoundedCornerShape(50), enabled = enabled, glass = true, glassTint = if (enabled) tint else null, onClick = onClick)
+            .padding(horizontal = 20.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+    ) {
+        if (icon != null) {
+            Icon(icon, null, tint = fg, modifier = Modifier.size(19.dp))
+            Spacer(Modifier.width(9.dp))
+        }
+        Text(text, style = Type.button, color = fg, maxLines = 1)
+    }
+}
+
+@Composable
+fun GlassIconButton(icon: ImageVector, description: String, modifier: Modifier = Modifier, size: Dp = 46.dp, rotation: Float = 0f, onClick: () -> Unit) {
+    Box(
+        modifier
+            .size(size)
+            .liquidClick(CircleShape, glass = true, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            icon, description, tint = Ha.ink,
+            modifier = Modifier.size(size * 0.46f).graphicsLayer { rotationZ = rotation },
+        )
+    }
+}
+
+/** Safari'deki gibi altta yüzen cam sekme çubuğu; seçili sekmenin altında kayan bir cam mercek. */
+@Composable
+fun GlassTabBar(tab: Int, onTab: (Int) -> Unit, modifier: Modifier = Modifier) {
+    val items = listOf(Icons.Mark to "Gönder", Icons.History to "Geçmiş", Icons.Sliders to "Ayarlar")
+    val shape = RoundedCornerShape(50)
+    androidx.compose.foundation.layout.BoxWithConstraints(
+        modifier
+            .height(66.dp)
+            .width(312.dp)
+            .glassSurface(shape, elevation = 22.dp),
+    ) {
+        val w = maxWidth / items.size
+        val x by animateDpAsState(w * tab, spring(dampingRatio = 0.68f, stiffness = 420f), label = "lens")
+        Box(
+            Modifier
+                .offset(x = x)
+                .width(w)
+                .fillMaxHeight()
+                .padding(6.dp)
+                .background(Ha.lake.copy(alpha = 0.13f), shape)
+                .border(1.dp, Ha.lake.copy(alpha = 0.16f), shape),
+        )
+        Row(Modifier.fillMaxSize()) {
+            items.forEachIndexed { i, (ic, label) ->
+                val on = i == tab
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .padding(6.dp)
+                        .liquidClick(shape) { onTab(i) },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+                ) {
+                    Icon(ic, label, tint = if (on) Ha.lake else Ha.ink, modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.height(2.dp))
+                    Text(label, style = Type.caption.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold), color = if (on) Ha.lake else Ha.ink)
+                }
+            }
+        }
+    }
 }
