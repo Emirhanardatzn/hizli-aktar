@@ -88,6 +88,8 @@ class Discovery(private val ctx: Context) {
         val g = gen.incrementAndGet()
         thread(isDaemon = true, name = "disc-rx") { rxLoop(s, g) }
         thread(isDaemon = true, name = "disc-tx") { txLoop(s, g) }
+        // Son görülen cihazları hemen yokla (yayın engelli ağlarda da bulunsun)
+        Prefs.lastIps().forEach { ip -> pool.execute { probe(ip, 1500) } }
     }
 
     /** Kapanırken diğer cihazlara "çıkıyorum" der. */
@@ -120,8 +122,10 @@ class Discovery(private val ctx: Context) {
     }
 
     fun upsert(p: Peer) {
+        val isNew = !_peers.value.containsKey(p.id)
         _peers.update { it + (p.id to p) }
         Prefs.refreshTrustedName(p.id, p.name)
+        if (isNew) Prefs.rememberIp(p.ip)
     }
 
     private fun remove(id: String) {

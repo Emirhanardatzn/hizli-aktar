@@ -80,6 +80,17 @@ object Hub {
         startNetworking()
         discovery.setLowPower(false)
         refresh()
+        main.removeCallbacks(autoScan)
+        main.postDelayed(autoScan, 4000)
+    }
+
+    /** Ekran açıkken kimse görünmüyorsa ağı kendiliğinden tara (4 sn sonra, sonra 30 sn'de bir). */
+    private val autoScan = object : Runnable {
+        override fun run() {
+            if (uiCount == 0) return
+            if (discovery.peers.value.isEmpty() && !discovery.scanning.value) discovery.refresh()
+            main.postDelayed(this, 30_000)
+        }
     }
 
     fun onUiStop() {

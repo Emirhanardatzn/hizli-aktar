@@ -18,6 +18,20 @@ public class Settings
         Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "HizliAktar");
     public string FirewallExe { get; set; } = "";
     public bool FirstRunDone { get; set; }
+    public bool FirewallPortsDone { get; set; }
+    public List<string> LastIps { get; set; } = new();
+
+    public void RememberIp(string ip)
+    {
+        lock (gate)
+        {
+            if (LastIps.Count > 0 && LastIps[0] == ip) return;
+            LastIps.Remove(ip);
+            LastIps.Insert(0, ip);
+            if (LastIps.Count > 8) LastIps.RemoveRange(8, LastIps.Count - 8);
+        }
+        Save();
+    }
 
     static readonly string Dir = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "HizliAktar");

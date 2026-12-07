@@ -41,6 +41,8 @@ public class Discovery
         udp.Client.Bind(new IPEndPoint(IPAddress.Any, Proto.UdpPort));
         _ = Task.Run(RxLoop);
         _ = Task.Run(TxLoop);
+        // Son görülen cihazları hemen yokla
+        foreach (var ip in st.LastIps.ToList()) _ = Probe(ip, 1500);
     }
 
     /// <summary>Kapanırken diğer cihazlara "çıkıyorum" der.</summary>
@@ -64,8 +66,10 @@ public class Discovery
 
     public void Upsert(Peer p)
     {
+        bool isNew = !peers.ContainsKey(p.Id);
         peers[p.Id] = p;
         st.RefreshTrustedName(p.Id, p.Name);
+        if (isNew) st.RememberIp(p.Ip);
     }
 
     byte[] Announce(bool reply) => Encoding.UTF8.GetBytes(new JsonObject

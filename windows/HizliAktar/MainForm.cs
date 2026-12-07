@@ -85,7 +85,7 @@ public class MainForm : Form
         tray.BalloonTipClicked += (_, _) => { if (balloonOpensFolder) OpenFolder(); else ShowMain(); };
 
         transfers.Finished += t => { try { BeginInvoke(new Action(() => OnTransferFinished(t))); } catch { } };
-        uiTimer.Tick += (_, _) => { PushState(false); AutoHotspot(); };
+        uiTimer.Tick += (_, _) => { PushState(false); AutoHotspot(); AutoScan(); };
         startupOn = IsStartup();
 
         AddPaths(args.Where(a => !a.StartsWith("--")));
@@ -524,6 +524,18 @@ public class MainForm : Form
         else Balloon($"{sender} bir yazı gönderdi", "Panoya kopyalandı, Ctrl+V ile yapıştırabilirsin.", false);
     }
 
+    DateTime started = DateTime.UtcNow, lastScan = DateTime.MinValue;
+
+    /// <summary>Kimse görünmüyorsa ağı kendiliğinden tara: açılıştan 5 sn sonra, sonra 30 sn'de bir.</summary>
+    void AutoScan()
+    {
+        var now = DateTime.UtcNow;
+        if (disco.Peers.Count > 0 || disco.Scanning) return;
+        if ((now - started).TotalSeconds < 5 || (now - lastScan).TotalSeconds < 30) return;
+        lastScan = now;
+        disco.Refresh();
+    }
+
     /// <summary>Telefon aynı Wi-Fi'da görünüyor mu (PC'nin kendi ağı üzerinden değil)?</summary>
     bool PhoneOnLan()
     {
@@ -549,12 +561,13 @@ public class MainForm : Form
         bool busy = transfers.Snapshot().Any(t => !t.Finished);
         if (onLan) lastLanPhone = now;
         if ((now - hotspotChanged).TotalSeconds < 8 || busy) return;
-        if (onLan && !onHotspot && hotspot.Running)
+        if (hotspot.Running && !onHotspot && Discovery.LocalIps().Count > 0 && (onLan || (now - hotspotChanged).TotalSeconds > 60))
         {
             hotspot.Stop();
             hotspotChanged = now;
         }
-        else if (!onLan && !hotspot.Running && (now - lastLanPhone).TotalSeconds > 15 && !hotspot.Status.StartsWith("Açılamadı"))
+        else if (!onLan && !hotspot.Running && Discovery.LocalIps().Count == 0
+                 && (now - lastLanPhone).TotalSeconds > 15 && !hotspot.Status.StartsWith("Açılamadı"))
         {
             hotspot.Start(st.ApSsid, st.ApPass);
             hotspotChanged = now;
@@ -742,39 +755,24 @@ public class MainForm : Form
     void EnsureFirewall(bool force)
     {
         var exe = Environment.ProcessPath ?? Application.ExecutablePath;
-        if (!force && st.FirewallExe == exe) return;
+        if (!force && !Firewall.NeedsFix(exe, st.FirewallPortsDone)) return;
         if (!force)
         {
-            var r = MessageBox.Show(this,
-                "Telefonun bu PC'yi bulabilmesi için Windows Güvenlik Duvarı'nda izin vermek gerekiyor.\n\n" +
-                "Şimdi izin verilsin mi? (Yönetici onayı penceresi çıkacak, \"Evet\" de.)",
-                "HızlıAktar — ilk kurulum", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-            if (r != DialogResult.Yes)
-            {
-                st.FirewallExe = exe;
-                st.Save();
-                return;
-            }
+            // Pencere görünmüyorsa (tepside başladıysa) önce göster ki onay penceresi kaybolmasın
+            if (!Visible) ShowMain();
+            MessageBox.Show(this,
+                "Telefonun bu bilgisayarı görebilmesi için Windows'un bir kerelik izni gerekiyor.\n\n" +
+                "Birazdan çıkan pencerede \"Evet\"e bas. Bir daha sorulmayacak.",
+                "HızlıAktar", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
-        try
+        if (Firewall.Fix(exe))
         {
-            var psi = new ProcessStartInfo("cmd.exe",
-                "/c netsh advfirewall firewall delete rule name=HizliAktar & " +
-                $"netsh advfirewall firewall add rule name=HizliAktar dir=in action=allow program=\"{exe}\" enable=yes profile=any")
-            {
-                Verb = "runas", UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden,
-            };
-            using var p = Process.Start(psi);
-            p?.WaitForExit(20000);
-            st.FirewallExe = exe;
+            st.FirewallPortsDone = true;
             st.Save();
-            if (force) Toast("Güvenlik duvarı izni verildi ✓");
+            Toast("İzin verildi. Telefon artık bu bilgisayarı görebilir.");
+            disco.Refresh();
         }
-        catch (Win32Exception)
-        {
-            // kullanıcı yönetici onayını iptal etti
-        }
-        catch { }
+        else if (force) Toast("İzin verilmedi. Telefon bu bilgisayarı göremeyebilir.");
     }
 
     /// <summary>Dosya Gezgini'nde sağ tık → Gönder → "HızlıAktar" kısayolu.</summary>

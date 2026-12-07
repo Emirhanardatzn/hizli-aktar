@@ -117,6 +117,19 @@ object Prefs {
         sp.edit().putString("partials", j.toString()).apply()
     }
 
+    // ── Son görülen cihaz adresleri (açılışta hemen yoklanır) ──
+
+    fun lastIps(): List<String> = (sp.getString("lastIps", "") ?: "").split(',').filter { it.isNotBlank() }
+
+    @Synchronized
+    fun rememberIp(ip: String) {
+        val l = lastIps().toMutableList()
+        if (l.firstOrNull() == ip) return
+        l.remove(ip)
+        l.add(0, ip)
+        sp.edit().putString("lastIps", l.take(8).joinToString(",")).apply()
+    }
+
     // ── Görünürlük ──
 
     var alwaysVisible: Boolean
