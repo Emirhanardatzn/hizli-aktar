@@ -128,6 +128,8 @@ public class TransferServer
         var offsets = files.Select(f => ResumeOffset(cid, f)).ToList();
         var keySet = files.Select(f => f.Key).Where(x => x.Length > 0).ToHashSet();
 
+        // QR ile eşleşmiş telefon zaten "cihazım" sayılır
+        if (agreed == "pair") st.Trust(cid, cname);
         bool always = false;
         bool auto = (verified && st.IsTrusted(cid)) || (files.Count > 0 && WasRecentlyAccepted(cid, keySet));
         if (!auto)
@@ -142,7 +144,6 @@ public class TransferServer
             always = alw;
         }
         RememberAccepted(cid, keySet);
-        if (agreed == "pair") st.Trust(cid, cname);
 
         var acc = new JsonObject { ["t"] = "accept", ["off"] = new JsonArray(offsets.Select(o => (JsonNode)o).ToArray()) };
         // "Hep kabul et" ya da doğrulanmış ilk oturumda bağ kur: sonraki aktarımlar sorusuz ve doğrulanmış olur

@@ -85,7 +85,7 @@ object Hub {
         uiCount = (uiCount - 1).coerceAtLeast(0)
         if (uiCount == 0) {
             discovery.setLowPower(true)
-            main.postDelayed(idleCheck, 3000)
+            main.postDelayed(idleCheck, 20_000)   // dosya seçerken kısa süre ayrılınca listeden düşme
         }
     }
 
