@@ -22,11 +22,12 @@ public class MainForm : Form
     readonly TransferServer server;
     readonly HotspotManager hotspot = new();
     readonly NotifyIcon tray;
-    readonly WebView2 web;
+    WebView2? web;
+    bool webFailed;
     readonly System.Windows.Forms.Timer uiTimer = new() { Interval = 400 };
     readonly List<string> pending = new();
     readonly Dictionary<string, long> sizeCache = new();
-    readonly Dictionary<int, TaskCompletionSource<(bool, bool)>> offers = new();
+    readonly Dictionary<int, (TaskCompletionSource<(bool, bool)> Tcs, JsonObject Payload)> offers = new();
     readonly bool startHidden;
     bool webReady;
     bool exiting;
@@ -50,6 +51,9 @@ public class MainForm : Form
         catch { return true; }
     }
 
+    [DllImport("psapi.dll")]
+    static extern bool EmptyWorkingSet(IntPtr hProcess);
+
     [DllImport("dwmapi.dll")]
     static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int val, int size);
 
@@ -70,8 +74,6 @@ public class MainForm : Form
             ShowInTaskbar = false;
         }
 
-        web = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = Bg };
-        Controls.Add(web);
 
         disco = new Discovery(st);
         server = new TransferServer(st, transfers, disco, AskAcceptAsync);
@@ -134,11 +136,65 @@ public class MainForm : Form
         if (st.OfflineMode) hotspot.Start(st.ApSsid, st.ApPass);
         EnsureSendTo();
         StartPipeServer();
-        InitWeb();
+        if (!startHidden) CreateWeb();
         uiTimer.Start();
     }
 
-    async void InitWeb()
+    // Arayüz yalnızca pencere açıkken yaşar; tepsideyken kapatılır, bellek boşalır.
+    void CreateWeb()
+    {
+        if (web != null || webFailed) return;
+        web = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = Bg };
+        Controls.Add(web);
+        InitWeb(web);
+    }
+
+    void DestroyWeb()
+    {
+        if (web == null) return;
+        webReady = false;
+        lastState = "";
+        var w = web;
+        web = null;
+        Controls.Remove(w);
+        try { w.Dispose(); } catch { }
+        var t = new System.Windows.Forms.Timer { Interval = 2500 };
+        t.Tick += (_, _) =>
+        {
+            t.Stop();
+            t.Dispose();
+            TrimMemory();
+        };
+        t.Start();
+    }
+
+    static void TrimMemory()
+    {
+        try
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            EmptyWorkingSet(Process.GetCurrentProcess().Handle);
+        }
+        catch { }
+    }
+
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        try
+        {
+            var cw = web?.CoreWebView2;
+            if (cw != null)
+                cw.MemoryUsageTargetLevel = WindowState == FormWindowState.Minimized
+                    ? CoreWebView2MemoryUsageTargetLevel.Low
+                    : CoreWebView2MemoryUsageTargetLevel.Normal;
+        }
+        catch { }
+    }
+
+    async void InitWeb(WebView2 web)
     {
         try
         {
@@ -157,6 +213,7 @@ public class MainForm : Form
         }
         catch (WebView2RuntimeNotFoundException)
         {
+            webFailed = true;
             var r = MessageBox.Show(this,
                 "Yeni arayüz için Microsoft Edge WebView2 gerekiyor (ücretsiz, Microsoft'un kendi bileşeni).\n\nİndirme sayfası açılsın mı?",
                 "HızlıAktar", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
@@ -165,6 +222,7 @@ public class MainForm : Form
         }
         catch (Exception ex)
         {
+            if (!ReferenceEquals(this.web, web)) return;   // pencere bu arada kapandı, sorun yok
             MessageBox.Show(this, "Arayüz açılamadı: " + ex.Message, "HızlıAktar", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
     }
@@ -184,6 +242,7 @@ public class MainForm : Form
             Hide();
             WindowState = FormWindowState.Normal;
             ShowInTaskbar = true;
+            TrimMemory();
         }
     }
 
@@ -193,6 +252,7 @@ public class MainForm : Form
         {
             e.Cancel = true;
             Hide();
+            DestroyWeb();
             if (!trayHintShown)
             {
                 trayHintShown = true;
@@ -215,6 +275,7 @@ public class MainForm : Form
 
     void ShowMain()
     {
+        CreateWeb();
         if (!Visible) Show();
         if (!ShowInTaskbar) ShowInTaskbar = true;
         if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
@@ -229,7 +290,7 @@ public class MainForm : Form
     void Post(JsonObject o)
     {
         if (!webReady) return;
-        try { web.CoreWebView2?.PostWebMessageAsJson(o.ToJsonString()); } catch { }
+        try { web?.CoreWebView2?.PostWebMessageAsJson(o.ToJsonString()); } catch { }
     }
 
     void Toast(string text) => Post(new JsonObject { ["type"] = "toast", ["text"] = text });
@@ -246,6 +307,7 @@ public class MainForm : Form
                 case "ready":
                     webReady = true;
                     lastState = "";
+                    foreach (var kv in offers) Post(kv.Value.Payload);   // arayüz yeniden açıldıysa bekleyen istekleri göster
                     break;
                 case "pickFiles": PickFiles(); break;
                 case "pickFolder": PickFolder(); break;
@@ -270,8 +332,8 @@ public class MainForm : Form
                 case "untrust": st.Untrust((string?)m["id"] ?? ""); break;
                 case "addIp": _ = AddByIp((string?)m["ip"] ?? ""); break;
                 case "offerReply":
-                    if (offers.Remove((int?)m["id"] ?? -1, out var tcs))
-                        tcs.TrySetResult(((bool?)m["ok"] ?? false, (bool?)m["always"] ?? false));
+                    if (offers.Remove((int?)m["id"] ?? -1, out var pend))
+                        pend.Tcs.TrySetResult(((bool?)m["ok"] ?? false, (bool?)m["always"] ?? false));
                     break;
                 case "hotspot": SetHotspot((bool?)m["on"] ?? false); break;
                 case "qr": ShowQr(); break;
@@ -296,7 +358,7 @@ public class MainForm : Form
         var json = BuildState().ToJsonString();
         if (!force && json == lastState) return;
         lastState = json;
-        try { web.CoreWebView2?.PostWebMessageAsJson(json); } catch { }
+        try { web?.CoreWebView2?.PostWebMessageAsJson(json); } catch { }
     }
 
     JsonObject BuildState()
@@ -457,9 +519,9 @@ public class MainForm : Form
             {
                 ShowMain();
                 SystemSounds.Asterisk.Play();
-                if (!webReady)
+                if (webFailed)
                 {
-                    // Arayüz yoksa klasik pencereyle sor
+                    // Arayüz açılamıyorsa klasik pencereyle sor
                     var f = new AcceptForm(o);
                     f.FormClosed += (_, _) => tcs.TrySetResult((f.Accepted, f.Always));
                     f.Show();
@@ -467,14 +529,15 @@ public class MainForm : Form
                     return;
                 }
                 int id = ++offerSeq;
-                offers[id] = tcs;
                 var files = new JsonArray();
                 foreach (var f in o.Files.Take(40)) files.Add(new JsonObject { ["name"] = f.Name, ["size"] = f.Size });
-                Post(new JsonObject
+                var payload = new JsonObject
                 {
                     ["type"] = "offer", ["id"] = id, ["sender"] = o.SenderName,
                     ["count"] = o.Files.Count, ["total"] = o.Total, ["files"] = files,
-                });
+                };
+                offers[id] = (tcs, payload);
+                Post(payload);   // arayüz henüz açılıyorsa "ready" gelince gösterilir
                 var timer = new System.Windows.Forms.Timer { Interval = 120_000 };
                 timer.Tick += (_, _) =>
                 {
@@ -482,7 +545,7 @@ public class MainForm : Form
                     timer.Dispose();
                     if (offers.Remove(id, out var t))
                     {
-                        t.TrySetResult((false, false));
+                        t.Tcs.TrySetResult((false, false));
                         Post(new JsonObject { ["type"] = "offerClose", ["id"] = id });
                     }
                 };
