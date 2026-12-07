@@ -140,7 +140,7 @@ public class Discovery
         var now = DateTime.UtcNow;
         foreach (var kv in peers)
         {
-            if (!kv.Value.Sticky && (now - kv.Value.LastSeen).TotalSeconds > 8) peers.TryRemove(kv.Key, out _);
+            if (!kv.Value.Sticky && (now - kv.Value.LastSeen).TotalSeconds > 25) peers.TryRemove(kv.Key, out _);
         }
     }
 

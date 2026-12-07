@@ -17,6 +17,7 @@ public class MainForm : Form
 {
     readonly Settings st = Settings.Load();
     readonly TransferList transfers = new();
+    readonly HistoryStore history = new();
     readonly Discovery disco;
     readonly TransferServer server;
     readonly HotspotManager hotspot = new();
@@ -36,7 +37,18 @@ public class MainForm : Form
     string lastState = "";
 
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    static readonly Color Bg = Color.FromArgb(7, 11, 26);
+    static readonly bool LightTheme = IsLightTheme();
+    static readonly Color Bg = LightTheme ? Color.FromArgb(0xE7, 0xED, 0xF0) : Color.FromArgb(0x0F, 0x19, 0x20);
+
+    static bool IsLightTheme()
+    {
+        try
+        {
+            using var k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+            return k?.GetValue("AppsUseLightTheme") is not int v || v != 0;
+        }
+        catch { return true; }
+    }
 
     [DllImport("dwmapi.dll")]
     static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int val, int size);
@@ -80,10 +92,12 @@ public class MainForm : Form
         base.OnHandleCreated(e);
         try
         {
-            int on = 1;
-            DwmSetWindowAttribute(Handle, 20, ref on, 4);          // koyu başlık çubuğu
-            int caption = 0x001A0B07;                               // #070B1A (BGR)
-            DwmSetWindowAttribute(Handle, 35, ref caption, 4);     // Windows 11 başlık rengi
+            int dark = LightTheme ? 0 : 1;
+            DwmSetWindowAttribute(Handle, 20, ref dark, 4);                         // başlık çubuğu açık/koyu
+            int caption = Bg.R | (Bg.G << 8) | (Bg.B << 16);                        // COLORREF (BGR)
+            DwmSetWindowAttribute(Handle, 35, ref caption, 4);                      // Windows 11: başlık rengi zeminle aynı
+            int border = caption;
+            DwmSetWindowAttribute(Handle, 34, ref border, 4);
         }
         catch { }
     }
@@ -245,6 +259,15 @@ public class MainForm : Form
                 case "removeFile": pending.Remove((string?)m["path"] ?? ""); break;
                 case "clearFiles": pending.Clear(); break;
                 case "send": SendTo((string?)m["id"] ?? ""); break;
+                case "sendMany":
+                    var ids = (m["ids"] as JsonArray)?.Select(x => (string?)x ?? "").ToList() ?? new();
+                    SendMany(ids);
+                    break;
+                case "resend": if (long.TryParse((string?)m["id"], out var hid)) Resend(hid); break;
+                case "openFile": OpenPath((string?)m["path"] ?? "", false); break;
+                case "showFile": OpenPath((string?)m["path"] ?? "", true); break;
+                case "clearHistory": history.Clear(); break;
+                case "untrust": st.Untrust((string?)m["id"] ?? ""); break;
                 case "addIp": _ = AddByIp((string?)m["ip"] ?? ""); break;
                 case "offerReply":
                     if (offers.Remove((int?)m["id"] ?? -1, out var tcs))
@@ -293,7 +316,7 @@ public class MainForm : Form
 
         var peers = new JsonArray();
         foreach (var p in disco.Peers)
-            peers.Add(new JsonObject { ["id"] = p.Id, ["name"] = p.Name, ["os"] = p.Os, ["ip"] = p.Ip });
+            peers.Add(new JsonObject { ["id"] = p.Id, ["name"] = p.Name, ["os"] = p.Os, ["ip"] = p.Ip, ["mine"] = st.IsTrusted(p.Id) });
 
         var trs = new JsonArray();
         foreach (var t in transfers.Snapshot())
@@ -306,6 +329,21 @@ public class MainForm : Form
                 ["done"] = t.Done, ["total"] = t.Total, ["speed"] = Math.Round(t.Speed), ["percent"] = t.Percent,
             });
         }
+
+        var hist = new JsonArray();
+        foreach (var e in history.All().Take(150))
+        {
+            var hf = new JsonArray();
+            foreach (var f in e.Files) hf.Add(new JsonObject { ["name"] = f.Name, ["size"] = f.Size, ["path"] = f.Path });
+            hist.Add(new JsonObject
+            {
+                ["id"] = e.Id.ToString(), ["time"] = new DateTimeOffset(e.Time).ToUnixTimeMilliseconds(), ["incoming"] = e.Incoming,
+                ["peer"] = e.Peer, ["success"] = e.Success, ["files"] = hf,
+            });
+        }
+
+        var trusted = new JsonArray();
+        foreach (var kv in st.TrustedList()) trusted.Add(new JsonObject { ["id"] = kv.Key, ["name"] = kv.Value });
 
         var ips = new JsonArray();
         foreach (var ip in Discovery.LocalIps()) ips.Add(ip);
@@ -324,6 +362,8 @@ public class MainForm : Form
                 ["ssid"] = hotspot.ActualSsid ?? st.ApSsid, ["pass"] = hotspot.ActualPass ?? st.ApPass,
             },
             ["startup"] = startupOn,
+            ["history"] = hist,
+            ["trusted"] = trusted,
         };
     }
 
@@ -361,14 +401,40 @@ public class MainForm : Form
 
     // ───────────────────────── Gönderme ─────────────────────────
 
-    void SendTo(string id)
+    void SendTo(string id) => SendMany(new List<string> { id });
+
+    void SendMany(List<string> ids)
     {
-        var p = disco.Peers.FirstOrDefault(x => x.Id == id);
-        if (p == null) { Toast("Cihaz artık görünmüyor"); return; }
-        if (pending.Count == 0) { Toast("Önce dosya ekle"); return; }
+        var targets = disco.Peers.Where(x => ids.Contains(x.Id)).ToList();
+        if (targets.Count == 0) { Toast("Seçtiğin cihaz artık görünmüyor"); return; }
+        if (pending.Count == 0) { Toast("Önce ne göndereceğini seç"); return; }
         var list = pending.ToList();
         pending.Clear();
-        _ = Task.Run(() => TransferClient.Send(st, p, list, transfers));
+        foreach (var p in targets)
+            _ = Task.Run(() => TransferClient.Send(st, p, list, transfers));
+        Toast(targets.Count == 1 ? $"{targets[0].Name} cihazına gönderiliyor" : $"{targets.Count} cihaza gönderiliyor");
+    }
+
+    void Resend(long id)
+    {
+        var e = history.Get(id);
+        if (e == null) return;
+        var ok = e.Files.Where(f => File.Exists(f.Path)).Select(f => f.Path).ToList();
+        if (ok.Count == 0) { Toast("Bu dosyalar artık bilgisayarda yok"); return; }
+        pending.Clear();
+        AddPaths(ok);
+        Toast(ok.Count < e.Files.Count ? $"{ok.Count} dosya hazır, kalanlar silinmiş" : "Dosyalar hazır, cihaz seç");
+    }
+
+    void OpenPath(string path, bool inFolder)
+    {
+        try
+        {
+            if (!File.Exists(path)) { Toast("Dosya bulunamadı, taşınmış ya da silinmiş olabilir"); return; }
+            if (inFolder) Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true });
+            else Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+        }
+        catch { Toast("Dosya açılamadı"); }
     }
 
     async Task AddByIp(string ip)
@@ -429,6 +495,7 @@ public class MainForm : Form
 
     void OnTransferFinished(Transfer t)
     {
+        history.Add(t);
         if (t.Success && t.Incoming)
             Balloon($"📥 {t.Count} dosya alındı", $"{t.Peer} · {Util.Size(t.Total)} · ort. {Util.Speed(t.Speed)}\nAçmak için tıkla.", true);
         else if (t.Success)

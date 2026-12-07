@@ -78,13 +78,13 @@ public class TransferServer
 
         bool ok;
         var key = (string?)offer["key"];
-        if (key != null && key == st.PairKey) { st.Trust(sid); ok = true; }
+        if (key != null && key == st.PairKey) { st.Trust(sid, sname); ok = true; }
         else if (st.IsTrusted(sid)) ok = true;
         else
         {
             var (a, always) = await ask(new IncomingOffer(sname, files));
             ok = a;
-            if (a && always) st.Trust(sid);
+            if (a && always) st.Trust(sid, sname);
         }
 
         if (!ok)
@@ -174,6 +174,7 @@ public static class TransferClient
     {
         var files = paths.Select(p => new FileInfo(p)).Where(f => f.Exists).ToList();
         var tr = list.New(false, peer.Name, files.Sum(f => f.Length), files.Count);
+        tr.Saved.AddRange(files.Select(f => f.FullName));
         tr.Status = "Karşı tarafın onayı bekleniyor…";
         try
         {

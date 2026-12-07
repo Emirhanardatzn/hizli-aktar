@@ -234,31 +234,32 @@ fun Modifier.liquidClick(
             drawContent()
             val a = dropA.value
             if (a > 0f) {
-                val r = (dropR.value * size.maxDimension).coerceAtLeast(1f)
+                val r = (dropR.value * (size.maxDimension * 0.58f + 12.dp.toPx())).coerceAtLeast(1f)
+                // gövde: içi neredeyse şeffaf, kenara doğru ışığın kırıldığı koyu bir bant
                 drawCircle(
                     brush = Brush.radialGradient(
-                        0.0f to tint.copy(alpha = 0.02f * a),
-                        0.70f to tint.copy(alpha = 0.08f * a),
-                        0.93f to Color.White.copy(alpha = 0.32f * a),
+                        0.0f to tint.copy(alpha = 0.03f * a),
+                        0.58f to tint.copy(alpha = 0.06f * a),
+                        0.83f to tint.copy(alpha = 0.16f * a),
+                        0.95f to tint.copy(alpha = 0.42f * a),
                         1.0f to Color.Transparent,
                         center = center, radius = r,
                     ),
                     radius = r, center = center,
                 )
-                drawCircle(
-                    color = Color.White.copy(alpha = 0.55f * a),
-                    radius = r * 0.97f, center = center,
-                    style = Stroke(width = 1.2.dp.toPx()),
+                // sol üstte ince parlak hilal
+                drawArc(
+                    color = Color.White.copy(alpha = 0.8f * a),
+                    startAngle = 180f, sweepAngle = 95f, useCenter = false,
+                    topLeft = Offset(center.x - r * 0.9f, center.y - r * 0.9f),
+                    size = androidx.compose.ui.geometry.Size(r * 1.8f, r * 1.8f),
+                    style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round),
                 )
+                // küçük parlama noktası
                 drawCircle(
-                    color = tint.copy(alpha = 0.18f * a),
-                    radius = r * 0.99f, center = Offset(center.x, center.y + 1.5.dp.toPx()),
-                    style = Stroke(width = 1.dp.toPx()),
-                )
-                drawCircle(
-                    color = Color.White.copy(alpha = 0.6f * a),
-                    radius = (r * 0.06f).coerceAtMost(6.dp.toPx()),
-                    center = Offset(center.x - r * 0.42f, center.y - r * 0.42f),
+                    color = Color.White.copy(alpha = 0.85f * a),
+                    radius = (r * 0.08f).coerceIn(1.5.dp.toPx(), 5.dp.toPx()),
+                    center = Offset(center.x - r * 0.45f, center.y - r * 0.5f),
                 )
             }
         }
@@ -271,7 +272,7 @@ fun Modifier.liquidClick(
                     scope.launch {
                         dropA.snapTo(1f)
                         dropR.snapTo(0.04f)
-                        dropR.animateTo(1.1f, tween(650, easing = FastOutSlowInEasing))
+                        dropR.animateTo(1f, tween(700, easing = FastOutSlowInEasing))
                     }
                     tryAwaitRelease()
                     scope.launch { scale.animateTo(1f, spring(dampingRatio = 0.38f, stiffness = 380f)) }

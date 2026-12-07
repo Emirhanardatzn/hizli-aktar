@@ -8,6 +8,7 @@ public class Settings
     public string Id { get; set; } = Guid.NewGuid().ToString();
     public string Name { get; set; } = Environment.MachineName;
     public List<string> Trusted { get; set; } = new();
+    public Dictionary<string, string> TrustedNames { get; set; } = new();
     public string ApSsid { get; set; } = "DIRECT-HA-" + Rand(4);
     public string ApPass { get; set; } = Rand(12);
     public string PairKey { get; set; } = Rand(24);
@@ -53,17 +54,37 @@ public class Settings
 
     public bool IsTrusted(string id)
     {
-        lock (gate) return Trusted.Contains(id);
+        lock (gate) return TrustedNames.ContainsKey(id) || Trusted.Contains(id);
     }
 
-    public void Trust(string id)
+    public void Trust(string id, string name)
     {
         lock (gate)
         {
-            if (Trusted.Contains(id)) return;
-            Trusted.Add(id);
+            TrustedNames[id] = name;
+            Trusted.Remove(id);
         }
         Save();
+    }
+
+    public void Untrust(string id)
+    {
+        lock (gate)
+        {
+            TrustedNames.Remove(id);
+            Trusted.Remove(id);
+        }
+        Save();
+    }
+
+    public List<KeyValuePair<string, string>> TrustedList()
+    {
+        lock (gate)
+        {
+            var all = TrustedNames.ToList();
+            foreach (var id in Trusted) if (!TrustedNames.ContainsKey(id)) all.Add(new(id, "Cihaz"));
+            return all.OrderBy(kv => kv.Value, StringComparer.CurrentCultureIgnoreCase).ToList();
+        }
     }
 
     static string Rand(int n)
