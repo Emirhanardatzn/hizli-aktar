@@ -23,6 +23,8 @@ class IncomingOffer(
     val senderId: String,
     val senderName: String,
     val files: List<Pair<String, Long>>,
+    val text: String? = null,
+    val code: String? = null,
 ) {
     val total: Long get() = files.sumOf { it.second }
     val latch = CountDownLatch(1)
@@ -49,16 +51,34 @@ class Transfer(
     @Volatile private var t0 = 0L
     @Volatile private var t1 = 0L
 
+    @Volatile var code: String? = null
+    @Volatile var text: String? = null
+    @Volatile var cancelRequested = false
+    @Volatile var cancelHook: (() -> Unit)? = null
+    @Volatile private var base = 0L
+
     fun add(n: Int) {
         if (t0 == 0L) t0 = SystemClock.elapsedRealtime()
         done.addAndGet(n.toLong())
+    }
+
+    /** Devam ederken zaten aktarılmış kısmı say (hız hesabını bozmadan). */
+    fun resetTo(v: Long) {
+        done.set(v)
+        base = v
+        t0 = 0L
+    }
+
+    fun cancel() {
+        cancelRequested = true
+        try { cancelHook?.invoke() } catch (_: Exception) {}
     }
 
     fun speed(): Double {
         if (t0 == 0L) return 0.0
         val end = if (finished && t1 != 0L) t1 else SystemClock.elapsedRealtime()
         val dt = (end - t0) / 1000.0
-        return if (dt <= 0.05) 0.0 else doneBytes / dt
+        return if (dt <= 0.05) 0.0 else (doneBytes - base) / dt
     }
 
     val fraction: Float

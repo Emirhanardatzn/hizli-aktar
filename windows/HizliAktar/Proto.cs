@@ -52,6 +52,24 @@ public static class Proto
 
 public static class Util
 {
+    /// <summary>"Klasör/alt/ad.jpg" gibi göreli yolu güvenli parçalara ayırır.</summary>
+    public static List<string> SafeSegments(string rel)
+    {
+        var parts = rel.Replace('\\', '/').Split('/')
+            .Select(p => p.Trim())
+            .Where(p => p.Length > 0 && p != "." && p != "..")
+            .Select(Proto.SafeName)
+            .ToList();
+        if (parts.Count == 0) parts.Add("dosya");
+        return parts.TakeLast(9).ToList();
+    }
+
+    public static bool IsUrl(string t)
+    {
+        t = t.Trim();
+        return (t.StartsWith("http://") || t.StartsWith("https://")) && !t.Contains(' ') && !t.Contains('\n');
+    }
+
     public static string Size(long b) =>
         b >= 1L << 30 ? $"{b / 1073741824.0:0.00} GB" :
         b >= 1L << 20 ? $"{b / 1048576.0:0.0} MB" :

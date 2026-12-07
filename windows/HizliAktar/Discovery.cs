@@ -7,17 +7,24 @@ using System.Text.Json.Nodes;
 
 namespace HizliAktar;
 
-/// <summary>Yakındaki cihazları UDP yayınıyla bulur.</summary>
+/// <summary>
+/// Yakındaki cihazları bulur ve listeyi canlı tutar (bkz. PROTOCOL.md):
+/// yayın + doğrudan duyuru, kapanırken "bye", sessiz kalanı TCP ile yoklama, yenilemede ağ taraması.
+/// </summary>
 public class Discovery
 {
     readonly Settings st;
     readonly ConcurrentDictionary<string, Peer> peers = new();
+    readonly ConcurrentDictionary<string, bool> probing = new();
     readonly CancellationTokenSource cts = new();
     UdpClient? udp;
+    volatile bool scanning;
 
     public Discovery(Settings st) { this.st = st; }
 
     public List<Peer> Peers => peers.Values.OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+    public Peer? Get(string id) => peers.TryGetValue(id, out var p) ? p : null;
+    public bool Scanning => scanning;
 
     public void Start()
     {
@@ -36,13 +43,35 @@ public class Discovery
         _ = Task.Run(TxLoop);
     }
 
-    public void Stop() => cts.Cancel();
+    /// <summary>Kapanırken diğer cihazlara "çıkıyorum" der.</summary>
+    public void Stop()
+    {
+        try
+        {
+            var bye = Encoding.UTF8.GetBytes(new JsonObject
+            {
+                ["app"] = Proto.App, ["v"] = 2, ["t"] = "bye", ["id"] = st.Id,
+            }.ToJsonString());
+            for (int k = 0; k < 2; k++)
+            {
+                foreach (var ep in Targets()) { try { udp?.Send(bye, bye.Length, ep); } catch { } }
+                Thread.Sleep(60);
+            }
+        }
+        catch { }
+        cts.Cancel();
+    }
 
-    public void Upsert(Peer p) => peers[p.Id] = p;
+    public void Upsert(Peer p)
+    {
+        peers[p.Id] = p;
+        st.RefreshTrustedName(p.Id, p.Name);
+    }
 
     byte[] Announce(bool reply) => Encoding.UTF8.GetBytes(new JsonObject
     {
         ["app"] = Proto.App,
+        ["v"] = 2,
         ["t"] = "ann",
         ["id"] = st.Id,
         ["name"] = st.Name,
@@ -51,7 +80,7 @@ public class Discovery
         ["reply"] = reply,
     }.ToJsonString());
 
-    static IEnumerable<(IPAddress Local, IPAddress Bcast)> Broadcasts()
+    static IEnumerable<(IPAddress Local, IPAddress Bcast, string Desc)> Interfaces()
     {
         foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
         {
@@ -68,35 +97,73 @@ public class Discovery
                 if (m.All(b => b == 0)) continue;
                 var b = new byte[4];
                 for (int i = 0; i < 4; i++) b[i] = (byte)(ip[i] | ~m[i]);
-                yield return (ua.Address, new IPAddress(b));
+                yield return (ua.Address, new IPAddress(b), ni.Description ?? "");
             }
         }
     }
 
     public static List<string> LocalIps()
     {
-        try { return Broadcasts().Select(x => x.Local.ToString()).Distinct().ToList(); }
+        try { return Interfaces().Where(x => !x.Desc.Contains("Wi-Fi Direct", StringComparison.OrdinalIgnoreCase)).Select(x => x.Local.ToString()).Distinct().ToList(); }
         catch { return new List<string>(); }
+    }
+
+    /// <summary>PC'nin kendi internetsiz ağının (Wi-Fi Direct) IP önekleri, ör. "192.168.137."</summary>
+    public static List<string> HotspotPrefixes()
+    {
+        try
+        {
+            return Interfaces().Where(x => x.Desc.Contains("Wi-Fi Direct", StringComparison.OrdinalIgnoreCase))
+                .Select(x => { var s = x.Local.ToString(); return s[..(s.LastIndexOf('.') + 1)]; }).Distinct().ToList();
+        }
+        catch { return new List<string>(); }
+    }
+
+    IEnumerable<IPEndPoint> Targets()
+    {
+        var list = new List<IPEndPoint> { new(IPAddress.Broadcast, Proto.UdpPort) };
+        try { foreach (var x in Interfaces()) list.Add(new IPEndPoint(x.Bcast, Proto.UdpPort)); } catch { }
+        foreach (var p in peers.Values)
+            if (IPAddress.TryParse(p.Ip, out var a)) list.Add(new IPEndPoint(a, Proto.UdpPort));
+        return list.DistinctBy(e => e.ToString());
+    }
+
+    async Task SendAnnounce()
+    {
+        var data = Announce(false);
+        // Her ağ kartından ayrı yayın (Wi-Fi Direct ağı dahil)
+        try
+        {
+            foreach (var (local, bcast, _) in Interfaces())
+            {
+                try
+                {
+                    using var s = new UdpClient(new IPEndPoint(local, 0)) { EnableBroadcast = true };
+                    await s.SendAsync(data, data.Length, new IPEndPoint(bcast, Proto.UdpPort));
+                }
+                catch { }
+            }
+        }
+        catch { }
+        foreach (var ep in Targets())
+        {
+            try { await udp!.SendAsync(data, data.Length, ep); } catch { }
+        }
     }
 
     async Task TxLoop()
     {
+        for (int i = 0; i < 3 && !cts.IsCancellationRequested; i++)
+        {
+            await SendAnnounce();
+            try { await Task.Delay(400, cts.Token); } catch { return; }
+        }
         while (!cts.IsCancellationRequested)
         {
             try
             {
-                var data = Announce(false);
-                foreach (var (local, bcast) in Broadcasts())
-                {
-                    try
-                    {
-                        using var s = new UdpClient(new IPEndPoint(local, 0)) { EnableBroadcast = true };
-                        await s.SendAsync(data, data.Length, new IPEndPoint(bcast, Proto.UdpPort));
-                    }
-                    catch { }
-                }
-                try { await udp!.SendAsync(data, data.Length, new IPEndPoint(IPAddress.Broadcast, Proto.UdpPort)); } catch { }
-                Prune();
+                await SendAnnounce();
+                CheckLiveness();
             }
             catch { }
             try { await Task.Delay(2000, cts.Token); } catch { break; }
@@ -114,8 +181,13 @@ public class Discovery
                 if (j == null || (string?)j["app"] != Proto.App) continue;
                 var id = (string?)j["id"];
                 if (string.IsNullOrEmpty(id) || id == st.Id) continue;
+                if ((string?)j["t"] == "bye")
+                {
+                    peers.TryRemove(id, out _);
+                    continue;
+                }
                 bool isNew = !peers.ContainsKey(id);
-                peers[id] = new Peer
+                Upsert(new Peer
                 {
                     Id = id,
                     Name = (string?)j["name"] ?? "Cihaz",
@@ -123,7 +195,7 @@ public class Discovery
                     Ip = r.RemoteEndPoint.Address.ToString(),
                     Port = (int?)j["port"] ?? Proto.TcpPort,
                     LastSeen = DateTime.UtcNow,
-                };
+                });
                 if (isNew && !((bool?)j["reply"] ?? false))
                 {
                     var d = Announce(true);
@@ -135,23 +207,35 @@ public class Discovery
         }
     }
 
-    void Prune()
+    /// <summary>6 sn'dir sesi çıkmayanı yokla; 12 sn'dir haber yoksa ve yoklama da cevapsızsa listeden çıkar.</summary>
+    void CheckLiveness()
     {
         var now = DateTime.UtcNow;
-        foreach (var kv in peers)
+        foreach (var p in peers.Values)
         {
-            if (!kv.Value.Sticky && (now - kv.Value.LastSeen).TotalSeconds > 25) peers.TryRemove(kv.Key, out _);
+            if ((now - p.LastSeen).TotalSeconds <= 6 || !probing.TryAdd(p.Id, true)) continue;
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    var alive = await Probe(p.Ip, 1500) != null;
+                    if (!alive && peers.TryGetValue(p.Id, out var cur) && (DateTime.UtcNow - cur.LastSeen).TotalSeconds > 12)
+                        peers.TryRemove(p.Id, out _);
+                }
+                finally { probing.TryRemove(p.Id, out _); }
+            });
         }
     }
 
     /// <summary>Doğrudan IP'ye "merhaba" der, cevap verirse listeye ekler.</summary>
-    public async Task<Peer?> Probe(string ip)
+    public async Task<Peer?> Probe(string ip, int timeout = 3000)
     {
         try
         {
             using var c = new TcpClient();
-            using (var t = new CancellationTokenSource(3000)) await c.ConnectAsync(ip, Proto.TcpPort, t.Token);
-            c.ReceiveTimeout = 3000;
+            using (var t = new CancellationTokenSource(timeout)) await c.ConnectAsync(IPAddress.Parse(ip), Proto.TcpPort, t.Token);
+            c.ReceiveTimeout = timeout;
+            c.SendTimeout = timeout;
             var ns = c.GetStream();
             Proto.Write(ns, new JsonObject { ["t"] = "hello" });
             var j = Proto.Read(ns);
@@ -162,11 +246,43 @@ public class Discovery
                 Os = (string?)j["os"] ?? "?",
                 Ip = ip,
                 Port = (int?)j["port"] ?? Proto.TcpPort,
-                Sticky = true,
+                LastSeen = DateTime.UtcNow,
             };
             if (p.Id != st.Id) Upsert(p);
             return p;
         }
         catch { return null; }
+    }
+
+    /// <summary>Yenile: hemen duyur, bilinenleri yokla, yerel ağları (/24) tara.</summary>
+    public void Refresh()
+    {
+        if (scanning) return;
+        scanning = true;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                for (int i = 0; i < 3; i++) { await SendAnnounce(); await Task.Delay(150); }
+                var mine = new HashSet<string>();
+                var targets = new List<string>(peers.Values.Select(p => p.Ip));
+                foreach (var (local, _, _) in Interfaces())
+                {
+                    var s = local.ToString();
+                    mine.Add(s);
+                    var prefix = s[..(s.LastIndexOf('.') + 1)];
+                    for (int i = 1; i < 255; i++) targets.Add(prefix + i);
+                }
+                var list = targets.Distinct().Where(t => !mine.Contains(t)).ToList();
+                using var gate = new SemaphoreSlim(64);
+                await Task.WhenAll(list.Select(async ip =>
+                {
+                    await gate.WaitAsync();
+                    try { await Probe(ip, 450); } finally { gate.Release(); }
+                }));
+            }
+            catch { }
+            finally { scanning = false; }
+        });
     }
 }

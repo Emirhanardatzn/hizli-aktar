@@ -117,10 +117,7 @@ class HizliService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     private fun createChannels() {
-        val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CH_STATUS, "Görünürlük ve ilerleme", NotificationManager.IMPORTANCE_LOW))
-        nm.createNotificationChannel(NotificationChannel(CH_OFFER, "Gelen dosya istekleri", NotificationManager.IMPORTANCE_HIGH))
-        nm.createNotificationChannel(NotificationChannel(CH_DONE, "Tamamlanan aktarımlar", NotificationManager.IMPORTANCE_DEFAULT))
+        Notifs.ensureChannels(this)
     }
 
     private fun openAppPi(): PendingIntent = PendingIntent.getActivity(
@@ -168,8 +165,11 @@ class HizliService : Service() {
     fun showOffer(o: IncomingOffer) {
         val n = NotificationCompat.Builder(this, CH_OFFER)
             .setSmallIcon(R.drawable.ic_tile)
-            .setContentTitle("${o.senderName} dosya göndermek istiyor")
-            .setContentText("${o.files.size} dosya, ${fmtSize(o.total)}")
+            .setContentTitle(if (o.files.isEmpty()) "${o.senderName} yazı göndermek istiyor" else "${o.senderName} dosya göndermek istiyor")
+            .setContentText(
+                (if (o.files.isEmpty()) (o.text ?: "").take(80) else "${o.files.size} dosya, ${fmtSize(o.total)}") +
+                    (o.code?.let { ". Doğrulama kodu: $it" } ?: "")
+            )
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setAutoCancel(true)
@@ -186,6 +186,7 @@ class HizliService : Service() {
 
     fun onTransferFinished(t: Transfer) {
         handler.post {
+            if (t.count == 0 && t.success) return@post
             val title = when {
                 t.success && t.incoming -> "${t.count} dosya alındı"
                 t.success -> "${t.count} dosya gönderildi"

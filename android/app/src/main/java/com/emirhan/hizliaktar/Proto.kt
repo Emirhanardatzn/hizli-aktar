@@ -53,6 +53,21 @@ object Proto {
     }
 }
 
+/** "Klasör/alt/ad.jpg" gibi göreli yolu güvenli parçalara ayırır (en fazla 8 klasör, ".." yok). */
+fun safeSegments(rel: String): List<String> {
+    val parts = rel.replace('\\', '/').split('/')
+        .map { it.trim() }
+        .filter { it.isNotEmpty() && it != "." && it != ".." }
+        .map { Proto.safeName(it) }
+    if (parts.isEmpty()) return listOf("dosya")
+    return parts.takeLast(9)
+}
+
+fun isUrl(text: String): Boolean {
+    val t = text.trim()
+    return (t.startsWith("http://") || t.startsWith("https://")) && !t.contains(' ') && !t.contains('\n')
+}
+
 fun fmtSize(b: Long): String = when {
     b >= 1L shl 30 -> String.format("%.2f GB", b / 1073741824.0)
     b >= 1L shl 20 -> String.format("%.1f MB", b / 1048576.0)

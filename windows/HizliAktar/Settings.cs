@@ -9,6 +9,7 @@ public class Settings
     public string Name { get; set; } = Environment.MachineName;
     public List<string> Trusted { get; set; } = new();
     public Dictionary<string, string> TrustedNames { get; set; } = new();
+    public Dictionary<string, string> Bonds { get; set; } = new();
     public string ApSsid { get; set; } = "DIRECT-HA-" + Rand(4);
     public string ApPass { get; set; } = Rand(12);
     public string PairKey { get; set; } = Rand(24);
@@ -73,8 +74,40 @@ public class Settings
         {
             TrustedNames.Remove(id);
             Trusted.Remove(id);
+            Bonds.Remove(id);
         }
         Save();
+    }
+
+    public byte[]? BondFor(string id)
+    {
+        lock (gate)
+        {
+            if (!Bonds.TryGetValue(id, out var b)) return null;
+            try { return Convert.FromBase64String(b); } catch { return null; }
+        }
+    }
+
+    public void SetBond(string id, byte[] secret)
+    {
+        lock (gate) Bonds[id] = Convert.ToBase64String(secret);
+        Save();
+    }
+
+    /// <summary>Eski sürümden adsız kalan cihazın adını güncelle.</summary>
+    public void RefreshTrustedName(string id, string name)
+    {
+        bool changed = false;
+        lock (gate)
+        {
+            if ((TrustedNames.TryGetValue(id, out var n) && n != name) || Trusted.Contains(id))
+            {
+                TrustedNames[id] = name;
+                Trusted.Remove(id);
+                changed = true;
+            }
+        }
+        if (changed) Save();
     }
 
     public List<KeyValuePair<string, string>> TrustedList()

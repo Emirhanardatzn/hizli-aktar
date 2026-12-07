@@ -10,10 +10,11 @@ public class Peer
     public required string Ip { get; init; }
     public int Port { get; init; } = Proto.TcpPort;
     public DateTime LastSeen { get; set; } = DateTime.UtcNow;
-    public bool Sticky { get; set; }
 }
 
-public record IncomingOffer(string SenderName, List<(string Name, long Size)> Files)
+public record PendingFile(string Full, string Rel);
+
+public record IncomingOffer(string SenderName, List<(string Name, long Size)> Files, string? Text = null, string? Code = null)
 {
     public long Total => Files.Sum(f => f.Size);
 }
@@ -37,13 +38,33 @@ public class Transfer
     public List<string> Saved = new();
     Stopwatch? sw;
 
+    public string? Code;
+    public string? Text;
+    public volatile bool CancelRequested;
+    public Action? CancelHook;
+    long baseDone;
+
     public void Add(int n)
     {
         sw ??= Stopwatch.StartNew();
         Interlocked.Add(ref done, n);
     }
 
-    public double Speed => sw == null ? 0 : Done / Math.Max(0.05, sw.Elapsed.TotalSeconds);
+    /// <summary>Devam ederken önceden aktarılan kısmı say, hızı bozmadan.</summary>
+    public void ResetTo(long v)
+    {
+        Interlocked.Exchange(ref done, v);
+        baseDone = v;
+        sw = null;
+    }
+
+    public void Cancel()
+    {
+        CancelRequested = true;
+        try { CancelHook?.Invoke(); } catch { }
+    }
+
+    public double Speed => sw == null ? 0 : (Done - baseDone) / Math.Max(0.05, sw.Elapsed.TotalSeconds);
 
     public int Percent => Total <= 0 ? (Finished ? 100 : 0) : (int)Math.Min(100, Done * 100 / Total);
 
@@ -74,6 +95,11 @@ public class TransferList
             items.Add(t);
             return t;
         }
+    }
+
+    public Transfer? Get(int id)
+    {
+        lock (items) return items.FirstOrDefault(t => t.Id == id);
     }
 
     public List<Transfer> Snapshot()

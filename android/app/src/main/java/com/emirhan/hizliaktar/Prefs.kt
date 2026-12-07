@@ -70,11 +70,51 @@ object Prefs {
         val j = trustedJson()
         j.remove(id)
         sp.edit().putString("trustedMap", j.toString()).apply()
+        setBond(id, null)
+    }
+
+    /** Listede adı bilinmeyen (eski sürümden kalan) cihazın adını güncelle. */
+    fun refreshTrustedName(id: String, name: String) {
+        val j = trustedJson()
+        if (j.has(id) && j.optString(id) != name) {
+            j.put(id, name)
+            sp.edit().putString("trustedMap", j.toString()).apply()
+        }
     }
 
     fun trustedDevices(): List<Pair<String, String>> {
         val j = trustedJson()
         return j.keys().asSequence().map { it to j.optString(it, "Cihaz") }.toList().sortedBy { it.second.lowercase() }
+    }
+
+    // ── Bağ sırları: "cihazım" olan cihazlarla şifreli kanalın ortak sırrı ──
+
+    private fun jsonPref(key: String): JSONObject = try {
+        JSONObject(sp.getString(key, "{}") ?: "{}")
+    } catch (e: Exception) {
+        JSONObject()
+    }
+
+    fun bondFor(id: String): ByteArray? = jsonPref("bonds").optString(id, "").takeIf { it.isNotEmpty() }?.let {
+        try { Crypto.unb64(it) } catch (e: Exception) { null }
+    }
+
+    @Synchronized
+    fun setBond(id: String, secret: ByteArray?) {
+        val j = jsonPref("bonds")
+        if (secret == null) j.remove(id) else j.put(id, Crypto.b64(secret))
+        sp.edit().putString("bonds", j.toString()).apply()
+    }
+
+    // ── Yarım kalan (devam ettirilebilir) dosyalar: anahtar → MediaStore adresi ──
+
+    fun partial(key: String): String? = jsonPref("partials").optString(key, "").ifEmpty { null }
+
+    @Synchronized
+    fun setPartial(key: String, uri: String?) {
+        val j = jsonPref("partials")
+        if (uri == null) j.remove(key) else j.put(key, uri)
+        sp.edit().putString("partials", j.toString()).apply()
     }
 
     // ── Görünürlük ──

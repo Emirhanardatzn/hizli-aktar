@@ -25,7 +25,9 @@ public class MainForm : Form
     WebView2? web;
     bool webFailed;
     readonly System.Windows.Forms.Timer uiTimer = new() { Interval = 400 };
-    readonly List<string> pending = new();
+    readonly List<PendingFile> pending = new();
+    DateTime lastLanPhone = DateTime.MinValue;
+    DateTime hotspotChanged = DateTime.MinValue;
     readonly Dictionary<string, long> sizeCache = new();
     readonly Dictionary<int, (TaskCompletionSource<(bool, bool)> Tcs, JsonObject Payload)> offers = new();
     readonly bool startHidden;
@@ -76,14 +78,14 @@ public class MainForm : Form
 
 
         disco = new Discovery(st);
-        server = new TransferServer(st, transfers, disco, AskAcceptAsync);
+        server = new TransferServer(st, transfers, disco, AskAcceptAsync, (who, text) => { try { BeginInvoke(new Action(() => OnText(who, text))); } catch { } });
 
         tray = new NotifyIcon { Icon = Icon, Text = "HızlıAktar", Visible = true, ContextMenuStrip = BuildTrayMenu() };
         tray.DoubleClick += (_, _) => ShowMain();
         tray.BalloonTipClicked += (_, _) => { if (balloonOpensFolder) OpenFolder(); else ShowMain(); };
 
         transfers.Finished += t => { try { BeginInvoke(new Action(() => OnTransferFinished(t))); } catch { } };
-        uiTimer.Tick += (_, _) => PushState(false);
+        uiTimer.Tick += (_, _) => { PushState(false); AutoHotspot(); };
         startupOn = IsStartup();
 
         AddPaths(args.Where(a => !a.StartsWith("--")));
@@ -133,7 +135,6 @@ public class MainForm : Form
                 "HızlıAktar", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
         try { disco.Start(); } catch { }
-        if (st.OfflineMode) hotspot.Start(st.ApSsid, st.ApPass);
         EnsureSendTo();
         StartPipeServer();
         if (!startHidden) CreateWeb();
@@ -318,7 +319,24 @@ public class MainForm : Form
                             if (o is CoreWebView2File f) paths.Add(f.Path);
                     AddPaths(paths);
                     break;
-                case "removeFile": pending.Remove((string?)m["path"] ?? ""); break;
+                case "removeFile":
+                    var rp = (string?)m["path"] ?? "";
+                    pending.RemoveAll(x => x.Full == rp);
+                    break;
+                case "cancel":
+                    var ct = transfers.Get((int?)m["id"] ?? -1);
+                    if (ct != null && !ct.Finished) _ = Task.Run(ct.Cancel);
+                    break;
+                case "refresh": disco.Refresh(); break;
+                case "sendText":
+                    var tids = (m["ids"] as JsonArray)?.Select(x => (string?)x ?? "").ToList() ?? new();
+                    SendText((string?)m["text"] ?? "", tids);
+                    break;
+                case "clip":
+                    var clip = "";
+                    try { if (Clipboard.ContainsText()) clip = Clipboard.GetText(); } catch { }
+                    Post(new JsonObject { ["type"] = "clip", ["text"] = clip.Length > 20000 ? clip[..20000] : clip });
+                    break;
                 case "clearFiles": pending.Clear(); break;
                 case "send": SendTo((string?)m["id"] ?? ""); break;
                 case "sendMany":
@@ -367,13 +385,13 @@ public class MainForm : Form
         var files = new JsonArray();
         foreach (var p in pending)
         {
-            if (!sizeCache.TryGetValue(p, out var len))
+            if (!sizeCache.TryGetValue(p.Full, out var len))
             {
-                try { len = new FileInfo(p).Length; } catch { len = 0; }
-                sizeCache[p] = len;
+                try { len = new FileInfo(p.Full).Length; } catch { len = 0; }
+                sizeCache[p.Full] = len;
             }
             total += len;
-            files.Add(new JsonObject { ["path"] = p, ["name"] = Path.GetFileName(p), ["size"] = len });
+            files.Add(new JsonObject { ["path"] = p.Full, ["name"] = p.Rel, ["size"] = len });
         }
 
         var peers = new JsonArray();
@@ -389,6 +407,7 @@ public class MainForm : Form
                 ["filesDone"] = t.FilesDone, ["current"] = t.Current, ["status"] = t.Status,
                 ["finished"] = t.Finished, ["success"] = t.Success, ["error"] = t.Error,
                 ["done"] = t.Done, ["total"] = t.Total, ["speed"] = Math.Round(t.Speed), ["percent"] = t.Percent,
+                ["text"] = t.Text, ["code"] = t.Code,
             });
         }
 
@@ -417,10 +436,11 @@ public class MainForm : Form
             ["files"] = files,
             ["total"] = total,
             ["peers"] = peers,
+            ["scanning"] = disco.Scanning,
             ["transfers"] = trs,
             ["hotspot"] = new JsonObject
             {
-                ["on"] = st.OfflineMode, ["running"] = hotspot.Running, ["status"] = hotspot.Status,
+                ["on"] = st.OfflineMode, ["running"] = hotspot.Running, ["status"] = hotspot.Status, ["phoneOnLan"] = PhoneOnLan(),
                 ["ssid"] = hotspot.ActualSsid ?? st.ApSsid, ["pass"] = hotspot.ActualPass ?? st.ApPass,
             },
             ["startup"] = startupOn,
@@ -439,10 +459,13 @@ public class MainForm : Form
             {
                 if (Directory.Exists(p))
                 {
+                    // Klasör yapısı korunur: "Tatil/Gün 1/foto.jpg"
+                    var root = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(p)) ?? p;
                     foreach (var f in Directory.EnumerateFiles(p, "*", SearchOption.AllDirectories))
-                        if (!pending.Contains(f)) pending.Add(f);
+                        if (!pending.Any(x => x.Full == f))
+                            pending.Add(new PendingFile(f, Path.GetRelativePath(root, f).Replace('\\', '/')));
                 }
-                else if (File.Exists(p) && !pending.Contains(p)) pending.Add(p);
+                else if (File.Exists(p) && !pending.Any(x => x.Full == p)) pending.Add(new PendingFile(p, Path.GetFileName(p)));
             }
             catch { }
         }
@@ -473,8 +496,68 @@ public class MainForm : Form
         var list = pending.ToList();
         pending.Clear();
         foreach (var p in targets)
-            _ = Task.Run(() => TransferClient.Send(st, p, list, transfers));
+            _ = Task.Run(() => TransferClient.Send(st, disco, p, list, null, transfers));
         Toast(targets.Count == 1 ? $"{targets[0].Name} cihazına gönderiliyor" : $"{targets.Count} cihaza gönderiliyor");
+    }
+
+    void SendText(string text, List<string> ids)
+    {
+        text = text.Trim();
+        if (text.Length == 0) { Toast("Gönderilecek yazı boş"); return; }
+        var targets = disco.Peers.Where(x => ids.Contains(x.Id)).ToList();
+        if (targets.Count == 0) { Toast("Önce bir cihaz seç"); return; }
+        foreach (var p in targets)
+            _ = Task.Run(() => TransferClient.Send(st, disco, p, new List<PendingFile>(), text, transfers));
+        Toast(Util.IsUrl(text) ? "Link gönderildi" : "Yazı gönderildi");
+    }
+
+    /// <summary>Telefondan gelen yazı: panoya kopyalanır; link ise tarayıcıda açılır.</summary>
+    void OnText(string sender, string text)
+    {
+        try { Clipboard.SetText(text); } catch { }
+        if (Util.IsUrl(text))
+        {
+            try { Process.Start(new ProcessStartInfo(text.Trim()) { UseShellExecute = true }); } catch { }
+            Balloon($"{sender} bir link gönderdi", text.Length > 120 ? text[..120] + "…" : text, false);
+        }
+        else Balloon($"{sender} bir yazı gönderdi", "Panoya kopyalandı, Ctrl+V ile yapıştırabilirsin.", false);
+    }
+
+    /// <summary>Telefon aynı Wi-Fi'da görünüyor mu (PC'nin kendi ağı üzerinden değil)?</summary>
+    bool PhoneOnLan()
+    {
+        var hp = Discovery.HotspotPrefixes();
+        return disco.Peers.Any(p => p.Os == "android" && !hp.Any(x => p.Ip.StartsWith(x)));
+    }
+
+    /// <summary>
+    /// İnternetsiz mod otomatik: telefon aynı Wi-Fi'dayken PC'nin kendi ağı kapalı kalır (Wi-Fi kartı
+    /// iki ağa bölünüp yavaşlamasın); telefon görünmezse açılır.
+    /// </summary>
+    void AutoHotspot()
+    {
+        if (!st.OfflineMode)
+        {
+            if (hotspot.Running || hotspot.Status != "Kapalı") hotspot.Stop();
+            return;
+        }
+        var now = DateTime.UtcNow;
+        var hp = Discovery.HotspotPrefixes();
+        bool onLan = PhoneOnLan();
+        bool onHotspot = disco.Peers.Any(p => hp.Any(x => p.Ip.StartsWith(x)));
+        bool busy = transfers.Snapshot().Any(t => !t.Finished);
+        if (onLan) lastLanPhone = now;
+        if ((now - hotspotChanged).TotalSeconds < 8 || busy) return;
+        if (onLan && !onHotspot && hotspot.Running)
+        {
+            hotspot.Stop();
+            hotspotChanged = now;
+        }
+        else if (!onLan && !hotspot.Running && (now - lastLanPhone).TotalSeconds > 15 && !hotspot.Status.StartsWith("Açılamadı"))
+        {
+            hotspot.Start(st.ApSsid, st.ApPass);
+            hotspotChanged = now;
+        }
     }
 
     void Resend(long id)
@@ -559,6 +642,12 @@ public class MainForm : Form
     void OnTransferFinished(Transfer t)
     {
         history.Add(t);
+        if (t.Count == 0)
+        {
+            if (!t.Success && !t.Incoming) Balloon("Yazı gönderilemedi", $"{t.Peer}: {t.Error}", false);
+            PushState(true);
+            return;
+        }
         if (t.Success && t.Incoming)
             Balloon($"📥 {t.Count} dosya alındı", $"{t.Peer} · {Util.Size(t.Total)} · ort. {Util.Speed(t.Speed)}\nAçmak için tıkla.", true);
         else if (t.Success)
@@ -580,7 +669,10 @@ public class MainForm : Form
     {
         st.OfflineMode = on;
         st.Save();
-        if (on) hotspot.Start(st.ApSsid, st.ApPass); else hotspot.Stop();
+        hotspotChanged = DateTime.MinValue;
+        lastLanPhone = DateTime.MinValue;
+        if (!on) hotspot.Stop();
+        AutoHotspot();
     }
 
     void ShowQr()

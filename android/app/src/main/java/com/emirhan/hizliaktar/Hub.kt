@@ -39,6 +39,7 @@ object Hub {
     val transfers = MutableStateFlow<List<Transfer>>(emptyList())
     val pendingOffer = MutableStateFlow<IncomingOffer?>(null)
     val selected = mutableStateListOf<SendItem>()
+    val pendingText = MutableStateFlow<String?>(null)
     val visible = MutableStateFlow(false)
 
     private val nextId = AtomicInteger(1)
@@ -54,6 +55,7 @@ object Hub {
         app = ctx.applicationContext
         Prefs.init(app)
         HistoryStore.init(app)
+        Notifs.ensureChannels(app)
         discovery = Discovery(app)
         server = TransferServer(app)
         inited = true
@@ -229,9 +231,55 @@ object Hub {
         transfers.update { l -> l.filter { !it.finished } }
     }
 
-    fun sendTo(peers: List<Peer>, items: List<SendItem>) {
+    fun sendTo(peers: List<Peer>, items: List<SendItem>, text: String?) {
         peers.forEach { p ->
-            thread(isDaemon = true, name = "send") { TransferClient.send(app, p, items) }
+            thread(isDaemon = true, name = "send") { TransferClient.send(app, p, items, text) }
+        }
+    }
+
+    fun cancel(t: Transfer) {
+        thread(isDaemon = true) { t.cancel() }
+    }
+
+    fun refreshPeers() {
+        startNetworking()
+        discovery.refresh()
+    }
+
+    // Kopup yeniden bağlanan, zaten kabul edilmiş aktarımı tekrar sorma
+    private val accepted = HashMap<String, Pair<Long, Set<String>>>()
+
+    @Synchronized
+    fun rememberAccepted(id: String, keys: Set<String>) {
+        if (keys.isEmpty()) return
+        val old = accepted[id]?.second ?: emptySet()
+        accepted[id] = (System.currentTimeMillis() + 30 * 60_000L) to (old + keys)
+    }
+
+    @Synchronized
+    fun wasRecentlyAccepted(id: String, keys: Set<String>): Boolean {
+        val e = accepted[id] ?: return false
+        if (System.currentTimeMillis() > e.first) return false
+        return keys.isNotEmpty() && e.second.containsAll(keys)
+    }
+
+    /** Gelen yazı: panoya kopyalanır; link ise açılır (uygulama ekrandaysa) ya da bildirimden açılabilir. */
+    fun onTextReceived(sender: String, text: String) {
+        main.post {
+            try {
+                val cm = app.getSystemService(android.content.ClipboardManager::class.java)
+                cm?.setPrimaryClip(android.content.ClipData.newPlainText("HızlıAktar", text))
+            } catch (_: Exception) {}
+            val url = isUrl(text)
+            if (url && uiCount > 0) {
+                try {
+                    app.startActivity(
+                        android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(text.trim()))
+                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                } catch (_: Exception) {}
+            }
+            Notifs.text(app, sender, text, url)
         }
     }
 
