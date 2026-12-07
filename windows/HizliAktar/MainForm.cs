@@ -138,7 +138,6 @@ public class MainForm : Form
         else if (IsStartup()) SetStartup(true);   // exe taşındıysa ya da güncellendiyse başlangıç kaydı yeni dosyayı göstersin
         Log.W($"Başladı {Application.ProductVersion} | {Environment.ProcessPath} | ağlar: " +
               string.Join(", ", Discovery.Describe()));
-        EnsureFirewall(false);
         try { server.Start(); Log.W("TCP 47101 dinleniyor"); }
         catch (Exception ex)
         {
@@ -148,6 +147,8 @@ public class MainForm : Form
         }
         try { disco.Start(); Log.W("UDP 47100 dinleniyor"); } catch (Exception ex) { Log.W("UDP 47100 açılamadı: " + ex.Message); }
         hotspot.StatusChanged += x => Log.W("PC ağı: " + x);
+        // İzin sorusu dinlemeyi bekletmesin: pencere açıldıktan sonra sor
+        BeginInvoke(new Action(() => EnsureFirewall(false)));
         EnsureSendTo();
         StartPipeServer();
         if (!startHidden) CreateWeb();

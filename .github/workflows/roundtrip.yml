@@ -1,0 +1,52 @@
+name: Cihaz keşfi bağlantı testi
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: [Derle]
+    types: [completed]
+permissions:
+  contents: read
+jobs:
+  windows:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: windows-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          gh release download latest --repo "${{ github.repository }}" --pattern HizliAktar.exe
+          New-NetFirewallRule -DisplayName 'HizliAktar TCP' -Direction Inbound -Protocol TCP -LocalPort 47101 -RemoteAddress 127.0.0.1 -Action Allow | Out-Null
+          New-NetFirewallRule -DisplayName 'HizliAktar UDP' -Direction Inbound -Protocol UDP -LocalPort 47100 -RemoteAddress 127.0.0.1 -Action Allow | Out-Null
+          Start-Process .\HizliAktar.exe -ArgumentList '--tray'
+          python tests/discovery_roundtrip.py windows
+      - if: always()
+        shell: pwsh
+        run: Get-Content "$env:APPDATA\HizliAktar\log.txt" -ErrorAction SilentlyContinue
+  android:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          gh release download latest --repo "${{ github.repository }}" --pattern HizliAktar.apk
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: |
+            adb install -r -g HizliAktar.apk
+            adb shell am start -W -n com.emirhan.hizliaktar/.MainActivity
+            sleep 5
+            adb forward tcp:47111 tcp:47101
+            python3 tests/discovery_roundtrip.py android
