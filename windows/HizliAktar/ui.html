@@ -12,17 +12,26 @@
 :root{
   --bg:#E7EDF0;--surface:#F7FAFB;--surface-hi:#FFFFFF;--edge:rgba(21,35,45,.09);--edge-strong:rgba(21,35,45,.16);
   --ink:#15232D;--slate:#5B6B76;--lake:#0B6F8F;--on-lake:#FFFFFF;--lake-soft:#D3E6EC;--moss:#2E8A5F;--danger:#C2413B;
-  --track:#D6E0E4;--drop:#0B6F8F;--scrim:rgba(15,25,32,.28);--shadow:0 24px 60px rgba(21,35,45,.16);
+  --track:#D6E0E4;--drop:#0B6F8F;--scrim:rgba(15,25,32,.22);--shadow:0 24px 60px rgba(21,35,45,.16);
+  --glass:rgba(247,250,251,.55);--glass-strong:rgba(247,250,251,.78);--rim-hi:rgba(255,255,255,.9);--rim-lo:rgba(21,35,45,.12);
+  --sheen:rgba(255,255,255,.5);--wash1:rgba(132,207,227,.45);--wash2:rgba(175,195,242,.32);
+  --glass-shadow:0 10px 30px rgba(21,35,45,.14),0 1px 2px rgba(21,35,45,.06);
   --spring:cubic-bezier(.3,1.6,.5,1);
 }
 @media (prefers-color-scheme:dark){:root{
   --bg:#0F1920;--surface:#16232B;--surface-hi:#1C2B34;--edge:rgba(255,255,255,.08);--edge-strong:rgba(255,255,255,.16);
   --ink:#E7EEF1;--slate:#93A4AE;--lake:#4CB7D4;--on-lake:#06212B;--lake-soft:#173A47;--moss:#52C38D;--danger:#F0716A;
-  --track:#26363F;--drop:#BFEAF5;--scrim:rgba(0,0,0,.45);--shadow:0 24px 60px rgba(0,0,0,.45);
+  --track:#26363F;--drop:#BFEAF5;--scrim:rgba(0,0,0,.4);--shadow:0 24px 60px rgba(0,0,0,.45);
+  --glass:rgba(28,43,52,.55);--glass-strong:rgba(28,43,52,.8);--rim-hi:rgba(255,255,255,.3);--rim-lo:rgba(255,255,255,.05);
+  --sheen:rgba(255,255,255,.08);--wash1:rgba(30,122,150,.32);--wash2:rgba(52,74,140,.24);
+  --glass-shadow:0 10px 30px rgba(0,0,0,.4);
 }}
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{height:100%;overflow:hidden}
-body{font:400 14.5px/1.45 "Instrument","Segoe UI",sans-serif;color:var(--ink);background:var(--bg);
+body{font:400 14.5px/1.45 "Instrument","Segoe UI",sans-serif;color:var(--ink);
+  background:radial-gradient(900px 600px at 0% 0%,var(--wash1),transparent 70%),
+    radial-gradient(800px 600px at 100% 45%,var(--wash2),transparent 70%),
+    radial-gradient(700px 500px at 20% 100%,var(--wash1),transparent 70%),var(--bg);
   user-select:none;-webkit-user-select:none;-webkit-font-smoothing:antialiased}
 button{font:inherit;color:inherit;background:none;border:none;cursor:pointer}
 :focus-visible{outline:2px solid var(--lake);outline-offset:2px;border-radius:12px}
@@ -41,17 +50,26 @@ button{font:inherit;color:inherit;background:none;border:none;cursor:pointer}
 @keyframes drop{0%{opacity:1}50%{opacity:1}100%{transform:translate(-50%,-50%) scale(1);opacity:0}}
 @media (prefers-reduced-motion:reduce){.drop{display:none}.liquid,.liquid:active{transition:none;transform:none}}
 
+/* ── Sıvı cam ── */
+.glass{background:linear-gradient(180deg,var(--sheen),transparent 55%),var(--glass);
+  backdrop-filter:blur(22px) saturate(180%);-webkit-backdrop-filter:blur(22px) saturate(180%);
+  border:1px solid transparent;
+  background-clip:padding-box;
+  box-shadow:var(--glass-shadow),inset 0 1px 0 var(--rim-hi),inset 0 -1px 0 var(--rim-lo),inset 0 0 0 1px color-mix(in srgb,var(--rim-hi) 45%,transparent)}
+.glass.tint{background:linear-gradient(180deg,rgba(255,255,255,.28),transparent 60%),color-mix(in srgb,var(--lake) 88%,transparent);color:var(--on-lake)}
+
 /* ── İskelet ── */
-.app{height:100%;display:grid;grid-template-rows:auto minmax(0,1fr);padding:22px 28px 0}
-header{display:flex;align-items:center;gap:14px;padding-bottom:22px}
-.mark{width:46px;height:46px;border-radius:15px;background:var(--lake);color:var(--on-lake);display:grid;place-items:center}
+.app{height:100%;display:grid;grid-template-rows:auto minmax(0,1fr);padding:16px 22px 0}
+header{display:flex;align-items:center;gap:12px;padding:10px 10px 10px 12px;border-radius:999px;margin-bottom:20px;position:relative;z-index:4}
+.mark{width:44px;height:44px;border-radius:50%;background:var(--lake);color:var(--on-lake);display:grid;place-items:center}
 .mark .ic{width:26px;height:26px;stroke-width:2}
 h1{font-size:24px;font-weight:600;letter-spacing:-.4px;line-height:1.15}
 .cap{font-size:12.5px;color:var(--slate)}
 .grow{flex:1;min-width:0}
-.iconbtn{width:42px;height:42px;border-radius:50%;display:grid;place-items:center;background:var(--surface);border:1px solid var(--edge)}
-.iconbtn:hover{border-color:var(--edge-strong)}
-main{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:28px;min-height:0;padding-bottom:22px}
+.iconbtn{width:44px;height:44px;border-radius:50%;display:grid;place-items:center}
+.iconbtn.spin .ic{animation:spin .9s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+main{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:26px;min-height:0;padding:0 6px 22px}
 .col{display:flex;flex-direction:column;gap:12px;min-height:0}
 .sec{display:flex;align-items:baseline;gap:12px;padding:0 4px}
 h2{font-size:15px;font-weight:600}
@@ -59,12 +77,11 @@ h2{font-size:15px;font-weight:600}
 .scroll{overflow-y:auto;min-height:0}
 
 /* ── Düğmeler ── */
-.btn{height:46px;padding:0 18px;border-radius:15px;display:inline-flex;align-items:center;gap:9px;font-weight:600;font-size:14px;white-space:nowrap}
+.btn{height:46px;padding:0 20px;border-radius:999px;display:inline-flex;align-items:center;gap:9px;font-weight:600;font-size:14px;white-space:nowrap;color:var(--ink)}
 .btn .ic{width:18px;height:18px}
-.btn.primary{background:var(--lake);color:var(--on-lake)}
-.btn.primary:hover{filter:brightness(1.07)}
-.btn.quiet{background:var(--lake-soft);color:var(--lake)}
-.btn.sm{height:36px;padding:0 13px;border-radius:12px;font-size:13px}
+.btn.primary{color:var(--on-lake)}
+.btn:hover{filter:brightness(1.04)}
+.btn.sm{height:38px;padding:0 15px;font-size:13px}
 .link{color:var(--lake);font-weight:600;font-size:13px;padding:6px 8px;border-radius:9px}
 .link.danger{color:var(--danger)}
 
@@ -117,16 +134,16 @@ h2{font-size:15px;font-weight:600}
 .ok{color:var(--moss)}.err{color:var(--danger)}
 
 /* ── Çoklu seçim çubuğu ── */
-.multibar{position:fixed;left:50%;bottom:24px;transform:translate(-50%,160%);visibility:hidden;display:flex;align-items:center;gap:14px;
-  padding:10px 10px 10px 20px;border-radius:20px;background:var(--surface-hi);border:1px solid var(--edge);box-shadow:var(--shadow);
+.multibar{position:fixed;left:50%;bottom:24px;transform:translate(-50%,160%);visibility:hidden;display:flex;align-items:center;gap:12px;
+  padding:8px 8px 8px 22px;border-radius:999px;
   transition:transform .5s var(--spring),visibility 0s .5s;z-index:5}
 .multibar.show{transform:translate(-50%,0);visibility:visible;transition:transform .5s var(--spring),visibility 0s}
 
 /* ── Yan paneller ── */
 .scrim{position:fixed;inset:0;background:var(--scrim);opacity:0;pointer-events:none;transition:opacity .25s;z-index:8}
 .scrim.show{opacity:1;pointer-events:auto}
-.panel{position:fixed;top:0;right:0;bottom:0;width:min(440px,92vw);background:var(--bg);border-left:1px solid var(--edge);
-  box-shadow:var(--shadow);transform:translateX(105%);transition:transform .45s cubic-bezier(.2,.8,.2,1);z-index:9;
+.panel{position:fixed;top:12px;right:12px;bottom:12px;width:min(440px,92vw);border-radius:28px;overflow:hidden;
+  transform:translateX(110%);transition:transform .45s cubic-bezier(.2,.8,.2,1);z-index:9;
   display:flex;flex-direction:column}
 .panel.show{transform:none}
 .panel .head{display:flex;align-items:center;gap:12px;padding:22px 22px 14px}
@@ -157,8 +174,8 @@ h2{font-size:15px;font-weight:600}
 .modal{position:fixed;inset:0;z-index:20;display:none;place-items:center;background:var(--scrim)}
 .modal.show{display:grid;animation:fade .2s}
 @keyframes fade{from{opacity:0}}
-.sheet{width:min(440px,92vw);padding:24px;border-radius:28px;background:var(--surface-hi);border:1px solid var(--edge);
-  box-shadow:var(--shadow);animation:rise .45s var(--spring)}
+.sheet{width:min(460px,92vw);padding:24px;border-radius:30px;animation:rise .45s var(--spring)}
+.modal{backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
 @keyframes rise{from{transform:translateY(16px) scale(.97);opacity:0}}
 .sheet h3{font-size:19px;font-weight:600;letter-spacing:-.2px;margin:12px 0 4px}
 .sheet .list{max-height:180px;overflow-y:auto;margin:14px 0 6px}
@@ -170,10 +187,22 @@ h2{font-size:15px;font-weight:600}
   color:var(--ink);font:15px "Instrument","Segoe UI",sans-serif;outline:none;margin-top:16px;user-select:text}
 .inp:focus{border-color:var(--lake)}
 .qr{display:block;width:280px;height:280px;margin:18px auto 8px;border-radius:22px;background:#fff;padding:14px}
-.toast{position:fixed;left:28px;bottom:24px;z-index:30;padding:12px 18px;border-radius:14px;background:var(--ink);color:var(--bg);
+.toast{position:fixed;left:28px;bottom:24px;z-index:30;padding:12px 20px;border-radius:999px;background:color-mix(in srgb,var(--ink) 88%,transparent);color:var(--bg);
+  backdrop-filter:blur(12px);
   font-size:13.5px;font-weight:500;transform:translateY(220%);opacity:0;transition:transform .45s var(--spring),opacity .2s;max-width:60ch}
 .toast.show{transform:none;opacity:1}
 .hidden{display:none !important}
+textarea.inp{height:120px;padding:14px 16px;resize:none;line-height:1.45}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.chip{height:38px;padding:0 14px 0 6px;border-radius:999px;display:inline-flex;align-items:center;gap:8px;font-weight:500;font-size:13.5px;
+  background:var(--surface);border:1px solid var(--edge)}
+.chip .dot{width:26px;height:26px;border-radius:50%;background:var(--lake-soft);color:var(--lake);display:grid;place-items:center;font-weight:600;font-size:12px}
+.chip.on{background:var(--lake);color:var(--on-lake);border-color:transparent}
+.chip.on .dot{background:rgba(255,255,255,.25);color:var(--on-lake)}
+.trow .stop{color:var(--danger)}
+.code{font-weight:600;letter-spacing:.12em;color:var(--ink)}
+.textrow{display:flex;align-items:center;gap:12px;padding:12px 10px 12px 16px}
+.textrow .nm{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 </style>
 </head>
 <body>
@@ -194,18 +223,22 @@ h2{font-size:15px;font-weight:600}
   <symbol id="i-chev" viewBox="0 0 24 24"><path d="M9.5 6l6 6-6 6"/></symbol>
   <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v14M6.5 13.5 12 19l5.5-5.5"/></symbol>
   <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5M6.5 10.5 12 5l5.5 5.5"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 4.5v3h-3"/></symbol>
+  <symbol id="i-text" viewBox="0 0 24 24"><path d="M5 6.5h14M5 11h14M5 15.5h9"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24"><path d="M12 3.5a8.5 8.5 0 1 0 0 17a8.5 8.5 0 1 0 0-17z"/><path d="M3.5 12h17"/><path d="M12 3.5c2.5 2.3 3.5 5.2 3.5 8.5s-1 6.2-3.5 8.5c-2.5-2.3-3.5-5.2-3.5-8.5s1-6.2 3.5-8.5z"/></symbol>
   <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15V4M7.5 8.5 12 4l4.5 4.5M5 19.5h14"/></symbol>
 </svg>
 
 <div class="app">
-  <header>
+  <header class="glass">
     <div class="mark"><svg class="ic"><use href="#i-mark"/></svg></div>
     <div class="grow">
       <h1>HızlıAktar</h1>
       <div class="cap" id="whoami"></div>
     </div>
-    <button class="iconbtn liquid" id="histBtn" title="Geçmiş" aria-label="Geçmiş"><svg class="ic"><use href="#i-history"/></svg></button>
-    <button class="iconbtn liquid" id="setBtn" title="Ayarlar" aria-label="Ayarlar"><svg class="ic"><use href="#i-sliders"/></svg></button>
+    <button class="btn glass liquid" id="textBtn"><svg class="ic"><use href="#i-text"/></svg>Yazı veya link gönder</button>
+    <button class="iconbtn glass liquid" id="histBtn" title="Geçmiş" aria-label="Geçmiş"><svg class="ic"><use href="#i-history"/></svg></button>
+    <button class="iconbtn glass liquid" id="setBtn" title="Ayarlar" aria-label="Ayarlar"><svg class="ic"><use href="#i-sliders"/></svg></button>
   </header>
 
   <main>
@@ -216,8 +249,8 @@ h2{font-size:15px;font-weight:600}
         <b id="dzText">Dosyaları buraya bırak</b>
         <span class="cap or">Gezginde sağ tık, Gönder, HızlıAktar da olur</span>
         <div class="row">
-          <button class="btn primary liquid" data-cmd="pickFiles"><svg class="ic"><use href="#i-plus"/></svg>Dosya seç</button>
-          <button class="btn quiet liquid" data-cmd="pickFolder"><svg class="ic"><use href="#i-folder"/></svg>Klasör seç</button>
+          <button class="btn primary glass tint liquid" data-cmd="pickFiles"><svg class="ic"><use href="#i-plus"/></svg>Dosya seç</button>
+          <button class="btn glass liquid" data-cmd="pickFolder"><svg class="ic"><use href="#i-folder"/></svg>Klasör seç</button>
         </div>
       </div>
       <div class="card scroll files hidden" id="files"></div>
@@ -228,7 +261,8 @@ h2{font-size:15px;font-weight:600}
     </section>
 
     <section class="col">
-      <div class="sec"><h2>Yakındakiler</h2><span class="cap grow" id="peerHint"></span></div>
+      <div class="sec" style="align-items:center"><h2 id="peerTitle">Yakındakiler</h2><span class="cap grow" id="peerHint"></span>
+        <button class="iconbtn glass liquid" id="refreshBtn" title="Yenile" aria-label="Yenile" style="width:38px;height:38px"><svg class="ic" style="width:18px;height:18px"><use href="#i-refresh"/></svg></button></div>
       <div class="card" id="peers"></div>
       <div class="col" id="trWrap" style="min-height:0;flex:1">
         <div class="sec hidden" id="trHead" style="margin-top:12px"><h2 class="grow">Aktarımlar</h2>
@@ -239,24 +273,24 @@ h2{font-size:15px;font-weight:600}
   </main>
 </div>
 
-<div class="multibar" id="multibar">
+<div class="multibar glass" id="multibar">
   <span id="multiText"></span>
-  <button class="btn primary sm liquid" id="multiSend"><svg class="ic"><use href="#i-mark"/></svg>Gönder</button>
-  <button class="btn quiet sm liquid" id="multiCancel">Vazgeç</button>
+  <button class="btn primary sm glass tint liquid" id="multiSend"><svg class="ic"><use href="#i-mark"/></svg>Gönder</button>
+  <button class="btn sm glass liquid" id="multiCancel">Vazgeç</button>
 </div>
 
 <div class="scrim" id="scrim"></div>
 
-<aside class="panel" id="histPanel" aria-label="Geçmiş">
+<aside class="panel glass" id="histPanel" aria-label="Geçmiş">
   <div class="head"><h3>Geçmiş</h3>
     <button class="link danger liquid" data-cmd="clearHistory" id="histClear">Temizle</button>
-    <button class="iconbtn liquid" data-closepanel aria-label="Kapat"><svg class="ic"><use href="#i-close"/></svg></button></div>
+    <button class="iconbtn glass liquid" data-closepanel aria-label="Kapat"><svg class="ic"><use href="#i-close"/></svg></button></div>
   <div class="body" id="histBody"></div>
 </aside>
 
-<aside class="panel" id="setPanel" aria-label="Ayarlar">
+<aside class="panel glass" id="setPanel" aria-label="Ayarlar">
   <div class="head"><h3>Ayarlar</h3>
-    <button class="iconbtn liquid" data-closepanel aria-label="Kapat"><svg class="ic"><use href="#i-close"/></svg></button></div>
+    <button class="iconbtn glass liquid" data-closepanel aria-label="Kapat"><svg class="ic"><use href="#i-close"/></svg></button></div>
   <div class="body">
     <div class="group"><h4>Bu bilgisayar</h4>
       <div class="card">
@@ -270,46 +304,65 @@ h2{font-size:15px;font-weight:600}
     </div>
     <div class="group"><h4>İnternetsiz bağlantı</h4>
       <div class="card">
-        <div class="srow"><div class="t"><b>Bilgisayarın kendi ağı</b><span class="cap" id="hsStatus"></span></div>
+        <div class="srow"><div class="t"><b>Otomatik internetsiz bağlantı</b><span class="cap" id="hsStatus"></span></div>
           <button class="sw liquid" id="hsSw" aria-label="İnternetsiz bağlantı"></button></div>
         <div class="srow"><div class="t"><b>Telefonu eşleştir</b><span class="cap">Bir kere QR kodu okutman yeterli</span></div>
-          <button class="btn quiet sm liquid" data-cmd="qr"><svg class="ic"><use href="#i-qr"/></svg>QR kodu göster</button></div>
+          <button class="btn sm glass liquid" data-cmd="qr"><svg class="ic"><use href="#i-qr"/></svg>QR kodu göster</button></div>
       </div>
     </div>
     <div class="group"><h4>Cihazlarım</h4>
       <div class="card" id="trusted"></div>
     </div>
-    <button class="link liquid" style="align-self:flex-start" data-cmd="firewall">Telefon bilgisayarı göremiyorsa güvenlik duvarı izni ver</button>
+    <div class="group"><h4>Bağlantı sorunu</h4>
+      <div class="card">
+        <div class="srow"><div class="t"><b>Güvenlik duvarı izni</b><span class="cap">Telefon bu bilgisayarı hiç göremiyorsa Windows Güvenlik Duvarı engelliyor olabilir</span></div>
+          <button class="link liquid" data-cmd="firewall">İzin ver</button></div>
+      </div>
+    </div>
   </div>
 </aside>
 
-<div class="modal" id="offerM"><div class="sheet" role="dialog" aria-modal="true">
+<div class="modal" id="offerM"><div class="sheet glass" role="dialog" aria-modal="true">
   <div class="ring"><svg class="ic"><use href="#i-down"/></svg></div>
   <h3 id="offerT"></h3>
   <div class="cap" id="offerS"></div>
   <div class="list" id="offerL"></div>
+  <div class="cap" id="offerCode" style="margin-top:6px"></div>
   <div class="srow" style="padding:10px 0 0"><div class="t"><b>Bu cihazdan hep kabul et</b></div><button class="sw liquid" id="alwaysSw" aria-label="Hep kabul et"></button></div>
   <div class="acts">
-    <button class="btn quiet liquid" id="offerNo">Reddet</button>
-    <button class="btn primary liquid" id="offerYes">Kabul et</button>
+    <button class="btn glass liquid" id="offerNo">Reddet</button>
+    <button class="btn primary glass tint liquid" id="offerYes">Kabul et</button>
   </div>
 </div></div>
 
-<div class="modal" id="qrM"><div class="sheet" role="dialog" aria-modal="true" style="text-align:center">
+<div class="modal" id="qrM"><div class="sheet glass" role="dialog" aria-modal="true" style="text-align:center">
   <h3>Telefonu eşleştir</h3>
   <div class="cap">Telefonda HızlıAktar, Ayarlar, Bilgisayarla eşleş. Sonra bu kodu okut.</div>
   <img class="qr" id="qrImg" alt="Eşleştirme QR kodu">
   <div class="cap" id="qrNote"></div>
-  <div class="acts"><button class="btn primary liquid" data-close="qrM">Tamam</button></div>
+  <div class="acts"><button class="btn primary glass tint liquid" data-close="qrM">Tamam</button></div>
 </div></div>
 
-<div class="modal" id="askM"><div class="sheet" role="dialog" aria-modal="true">
+<div class="modal" id="askM"><div class="sheet glass" role="dialog" aria-modal="true">
   <h3 id="askT"></h3>
   <div class="cap" id="askS"></div>
   <input class="inp" id="askI" spellcheck="false">
   <div class="acts">
-    <button class="btn quiet liquid" data-close="askM">Vazgeç</button>
-    <button class="btn primary liquid" id="askOk">Tamam</button>
+    <button class="btn glass liquid" data-close="askM">Vazgeç</button>
+    <button class="btn primary glass tint liquid" id="askOk">Tamam</button>
+  </div>
+</div></div>
+
+<div class="modal" id="textM"><div class="sheet glass" role="dialog" aria-modal="true">
+  <h3>Yazı veya link gönder</h3>
+  <div class="cap">Link gönderirsen telefonda tarayıcıda açılır, yazı gönderirsen panoya kopyalanır.</div>
+  <textarea class="inp" id="textI" spellcheck="false" placeholder="https://…"></textarea>
+  <button class="link liquid" id="pasteBtn" style="margin-top:6px">Panodan yapıştır</button>
+  <div class="cap" style="margin-top:12px">Kime?</div>
+  <div class="chips" id="textChips"></div>
+  <div class="acts">
+    <button class="btn glass liquid" data-close="textM">Vazgeç</button>
+    <button class="btn primary glass tint liquid" id="textSend"><svg class="ic"><use href="#i-mark"/></svg>Gönder</button>
   </div>
 </div></div>
 
@@ -345,7 +398,7 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('contextmenu', e => e.preventDefault());
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape') { hide('qrM'); hide('askM'); closePanels(); clearSel(); }
+  if (e.key === 'Escape') { hide('qrM'); hide('askM'); hide('textM'); closePanels(); clearSel(); }
 });
 
 const show = id => $('#' + id).classList.add('show');
@@ -379,6 +432,7 @@ function fmt(b) {
   return b + ' B';
 }
 function spd(b) { return b >= 1048576 ? (b / 1048576).toFixed(1).replace('.', ',') + ' MB/sn' : Math.round(b / 1024) + ' KB/sn'; }
+function isUrl(t) { t = (t || '').trim(); return /^https?:\/\/\S+$/.test(t); }
 function kind(n) {
   const x = (n.split('.').pop() || '').toLowerCase();
   if (['jpg','jpeg','png','gif','webp','heic','heif','bmp'].includes(x)) return 'image';
@@ -391,6 +445,7 @@ function openPanel(id) { closePanels(); show(id); show('scrim'); }
 function closePanels() { hide('histPanel'); hide('setPanel'); hide('scrim'); }
 $('#scrim').onclick = closePanels;
 $('#histBtn').onclick = () => openPanel('histPanel');
+$('#refreshBtn').onclick = () => { post({ cmd: 'refresh' }); $('#refreshBtn').classList.add('spin'); };
 $('#setBtn').onclick = () => openPanel('setPanel');
 
 // ── Sürükle bırak ──
@@ -519,15 +574,21 @@ function renderTransfers(list) {
       const bar = el('div', 'bar');
       bar.append(el('div', 'fill'));
       body.append(el('b'), bar, el('div', 'cap t2'));
-      e.append(ring, body);
+      const stop = el('button', 'link stop liquid', 'Durdur');
+      stop.onclick = () => post({ cmd: 'cancel', id: t.id });
+      e.append(ring, body, stop);
       box.prepend(e);
       trEls.set(t.id, e);
     }
-    e.querySelector('b').textContent = t.incoming ? t.peer + ' gönderiyor' : t.peer + ' cihazına';
+    const what = t.count === 0 ? (isUrl(t.text || '') ? 'link' : 'yazı') : '';
+    e.querySelector('b').textContent = t.incoming
+      ? (t.count === 0 ? t.peer + ' bir ' + what + ' gönderdi' : t.peer + ' gönderiyor')
+      : (t.count === 0 ? t.peer + ' cihazına ' + what : t.peer + ' cihazına');
+    e.querySelector('.stop').classList.toggle('hidden', t.finished);
     const bar = e.querySelector('.bar');
     const t2 = e.querySelector('.t2');
     if (!t.finished) {
-      bar.classList.remove('hidden');
+      bar.classList.toggle('hidden', t.count === 0);
       bar.firstChild.style.width = t.percent + '%';
       t2.className = 'cap t2';
       t2.textContent = t.status || ('%' + t.percent + ', ' + fmt(t.done) + ' / ' + fmt(t.total) + ', ' + spd(t.speed) +
@@ -535,7 +596,9 @@ function renderTransfers(list) {
     } else {
       bar.classList.add('hidden');
       t2.className = 'cap t2 ' + (t.success ? 'ok' : 'err');
-      t2.textContent = t.success ? t.count + ' dosya, ' + fmt(t.total) + ', ortalama ' + spd(t.speed) : (t.error || 'Bağlantı koptu');
+      t2.textContent = t.success
+        ? (t.count === 0 ? (t.incoming ? 'Panoya kopyalandı' : 'Gönderildi') : t.count + ' dosya, ' + fmt(t.total) + ', ortalama ' + spd(t.speed))
+        : (t.error || 'Bağlantı koptu');
     }
   });
   const has = list.length > 0;
@@ -628,8 +691,11 @@ function renderSettings(s) {
   $('#startSw').classList.toggle('on', s.startup);
   $('#hsSw').classList.toggle('on', s.hotspot.on);
   $('#hsStatus').textContent = !s.hotspot.on
-    ? 'Kapalı. Açınca telefon, aynı Wi-Fi\'da olmasanız da interneti kesilmeden bağlanabilir.'
-    : (s.hotspot.running ? 'Açık. Ağ adı ' + s.hotspot.ssid + ', şifresi ' + s.hotspot.pass : s.hotspot.status);
+    ? 'Kapalı. Açarsan, telefon aynı Wi-Fi\'da değilken bilgisayar kendi ağını açar ve telefon interneti kesilmeden bağlanır.'
+    : s.hotspot.running
+      ? 'Şu an açık, çünkü telefon aynı Wi-Fi\'da görünmüyor. Ağ adı ' + s.hotspot.ssid + ', şifresi ' + s.hotspot.pass
+      : (s.hotspot.status.startsWith('Açılamadı') ? s.hotspot.status
+        : 'Hazır. Telefon aynı Wi-Fi\'da olduğu için kapalı tutuluyor, gerekince kendiliğinden açılır.');
   const sig = JSON.stringify(s.trusted);
   if (sig === trustSig) return;
   trustSig = sig;
@@ -659,7 +725,10 @@ function onState(s) {
   $('#whoami').textContent = s.me.name + ' olarak görünüyorsun' + (s.me.ips.length ? ', IP ' + s.me.ips.join(', ') : '');
   renderFiles(s.files, s.total);
   renderPeers();
+  $('#refreshBtn').classList.toggle('spin', !!s.scanning);
+  $('#peerTitle').textContent = s.scanning ? 'Yakındakiler aranıyor…' : 'Yakındakiler';
   renderTransfers(s.transfers);
+  if ($('#textM').classList.contains('show')) renderChips();
   renderHistory(s.history, false);
   renderSettings(s);
 }
@@ -670,10 +739,15 @@ function onOffer(m) {
   offerId = m.id;
   always = false;
   $('#alwaysSw').classList.remove('on');
-  $('#offerT').textContent = m.sender + ' sana dosya göndermek istiyor';
-  $('#offerS').textContent = m.count + ' dosya, ' + fmt(m.total);
+  const textOnly = m.count === 0;
+  $('#offerT').textContent = textOnly
+    ? m.sender + ' sana ' + (isUrl(m.text) ? 'bir link' : 'bir yazı') + ' göndermek istiyor'
+    : m.sender + ' sana dosya göndermek istiyor';
+  $('#offerS').textContent = textOnly ? '' : m.count + ' dosya, ' + fmt(m.total);
+  $('#offerCode').textContent = m.code ? 'Doğrulama kodu ' + m.code + '. Telefon ekranında da aynısı yazıyorsa güvenli.' : '';
   const l = $('#offerL');
   l.replaceChildren();
+  if (m.text) { const d = el('div'); d.append(icon(isUrl(m.text) ? 'globe' : 'text'), el('span', null, m.text)); l.append(d); }
   m.files.forEach(f => { const d = el('div'); d.append(icon(kind(f.name)), el('span', null, f.name), el('span', 'cap', fmt(f.size))); l.append(d); });
   if (m.count > m.files.length) l.append(el('div', 'cap', 've ' + (m.count - m.files.length) + ' dosya daha'));
   show('offerM');
@@ -699,6 +773,36 @@ $('#askI').addEventListener('keydown', e => { if (e.key === 'Enter') $('#askOk')
 $('#renameBtn').onclick = () => ask('Bilgisayarın adı', 'Telefonda bu adla görünür.', S ? S.me.name : '', '', v => post({ cmd: 'rename', name: v }));
 function askIp() { ask('IP adresiyle ekle', 'Telefon listede çıkmazsa telefonun IP adresini yaz. Telefonda Ayarlar, Wi-Fi, bağlı ağın ayrıntılarında görünür.', '', '192.168.1.40', v => post({ cmd: 'addIp', ip: v })); }
 
+// ── Yazı / link gönder ──
+const textSel = new Set();
+function renderChips() {
+  const box = $('#textChips');
+  const peers = S ? S.peers : [];
+  for (const id of [...textSel]) if (!peers.some(p => p.id === id)) textSel.delete(id);
+  if (peers.length === 1 && !textSel.size) textSel.add(peers[0].id);
+  const sig = JSON.stringify([peers.map(p => p.id + p.name), [...textSel]]);
+  if (box.dataset.sig === sig) return;
+  box.dataset.sig = sig;
+  box.replaceChildren();
+  if (!peers.length) { box.append(el('span', 'cap', 'Yakında cihaz görünmüyor. Telefonda HızlıAktar\'ı aç.')); return; }
+  peers.forEach(p => {
+    const c = el('button', 'chip liquid' + (textSel.has(p.id) ? ' on' : ''));
+    c.append(el('span', 'dot', (p.name.trim()[0] || '?').toLocaleUpperCase('tr')), document.createTextNode(p.name));
+    c.onclick = () => { if (textSel.has(p.id)) textSel.delete(p.id); else textSel.add(p.id); renderChips(); };
+    box.append(c);
+  });
+}
+$('#textBtn').onclick = () => { renderChips(); show('textM'); setTimeout(() => $('#textI').focus(), 60); };
+$('#pasteBtn').onclick = () => post({ cmd: 'clip' });
+$('#textSend').onclick = () => {
+  const v = $('#textI').value.trim();
+  if (!v) { toast('Önce bir yazı ya da link yaz'); return; }
+  if (!textSel.size) { toast('Kime göndereceğini seç'); return; }
+  post({ cmd: 'sendText', text: v, ids: [...textSel] });
+  $('#textI').value = '';
+  hide('textM');
+};
+
 // ── Bilgisayardan gelen mesajlar ──
 window.chrome.webview.addEventListener('message', e => {
   const m = e.data;
@@ -708,6 +812,7 @@ window.chrome.webview.addEventListener('message', e => {
   else if (m.type === 'offerClose') { if (offerId === m.id) hide('offerM'); }
   else if (m.type === 'qr') { $('#qrImg').src = m.png; $('#qrNote').textContent = m.note; closePanels(); show('qrM'); }
   else if (m.type === 'toast') toast(m.text);
+  else if (m.type === 'clip') { if (m.text) $('#textI').value = m.text; else toast('Panoda yazı yok'); }
 });
 post({ cmd: 'ready' });
 </script>

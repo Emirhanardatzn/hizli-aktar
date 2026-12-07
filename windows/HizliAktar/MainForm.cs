@@ -618,6 +618,7 @@ public class MainForm : Form
                 {
                     ["type"] = "offer", ["id"] = id, ["sender"] = o.SenderName,
                     ["count"] = o.Files.Count, ["total"] = o.Total, ["files"] = files,
+                    ["text"] = o.Text, ["code"] = o.Code,
                 };
                 offers[id] = (tcs, payload);
                 Post(payload);   // arayüz henüz açılıyorsa "ready" gelince gösterilir
