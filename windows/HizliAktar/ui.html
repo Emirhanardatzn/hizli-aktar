@@ -1,0 +1,520 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>HızlıAktar</title>
+<style>
+:root{
+  --bg1:#070b1a;--bg2:#161c44;--blue:#3d7bff;--purple:#9b5cff;--cyan:#22d3ee;--green:#34d399;--red:#ff6b6b;
+  --sub:rgba(255,255,255,.62);--edge:rgba(255,255,255,.22);
+  --glass:linear-gradient(180deg,rgba(255,255,255,.13),rgba(255,255,255,.045));
+  --spring:cubic-bezier(.34,1.8,.5,1);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;overflow:hidden}
+body{font-family:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;color:#fff;
+  background:linear-gradient(180deg,var(--bg1),var(--bg2));user-select:none;-webkit-user-select:none}
+::-webkit-scrollbar{width:8px}::-webkit-scrollbar-thumb{background:rgba(255,255,255,.18);border-radius:8px}
+.blob{position:fixed;border-radius:50%;filter:blur(80px);z-index:0;animation:drift 18s ease-in-out infinite alternate}
+.b1{width:560px;height:560px;background:var(--blue);left:-140px;top:-160px;opacity:.55}
+.b2{width:500px;height:500px;background:var(--purple);right:-160px;top:28%;opacity:.45;animation-duration:23s}
+.b3{width:460px;height:460px;background:var(--cyan);left:32%;bottom:-240px;opacity:.28;animation-duration:27s}
+@keyframes drift{to{transform:translate(90px,70px) scale(1.12)}}
+
+.app{position:relative;z-index:1;height:100%;display:grid;grid-template-rows:auto minmax(0,1fr) minmax(0,250px);gap:16px;padding:18px 22px 20px}
+.glass{background:var(--glass);border:1px solid var(--edge);border-radius:26px;
+  backdrop-filter:blur(26px) saturate(150%);-webkit-backdrop-filter:blur(26px) saturate(150%);
+  box-shadow:0 12px 40px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.28)}
+header{display:flex;align-items:center;gap:14px}
+.logo{width:50px;height:50px;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:24px;
+  background:linear-gradient(135deg,var(--cyan),var(--blue),var(--purple));border:1px solid rgba(255,255,255,.45);
+  box-shadow:0 6px 24px rgba(61,123,255,.45)}
+h1{font-size:26px;font-weight:700;letter-spacing:.2px}
+h2{font-size:17px;font-weight:600}
+.sub{color:var(--sub);font-size:13px}
+.spacer{flex:1}
+.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.between{justify-content:space-between}
+
+.main{display:grid;grid-template-columns:1fr 1.15fr;gap:16px;min-height:0}
+.bottom{display:grid;grid-template-columns:1.35fr 1fr;gap:16px;min-height:0}
+.panel{padding:18px 20px;display:flex;flex-direction:column;gap:10px;min-height:0}
+
+/* ── Sıvı (damla) butonlar ── */
+.liquid{position:relative;overflow:hidden;transition:transform .55s var(--spring),background .2s,box-shadow .2s;cursor:pointer}
+.liquid:active{transform:scale(.92);transition:transform .12s ease-out}
+.btn{border:1px solid rgba(255,255,255,.32);border-radius:999px;padding:11px 18px;color:#fff;
+  font:600 14px "Segoe UI Variable Text","Segoe UI",sans-serif;white-space:nowrap;
+  background:linear-gradient(180deg,rgba(255,255,255,.22),rgba(255,255,255,.07));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.35)}
+.btn:hover{background:linear-gradient(180deg,rgba(255,255,255,.3),rgba(255,255,255,.11))}
+.btn.blue{background:linear-gradient(135deg,rgba(61,123,255,.98),rgba(61,123,255,.55))}
+.btn.purple{background:linear-gradient(135deg,rgba(155,92,255,.98),rgba(155,92,255,.55))}
+.btn.green{background:linear-gradient(135deg,rgba(52,211,153,.98),rgba(16,185,129,.6))}
+.btn.blue:hover,.btn.purple:hover,.btn.green:hover{filter:brightness(1.12)}
+.btn.sm{padding:7px 14px;font-size:12.5px}
+.btn:focus{outline:none}
+.drop{position:absolute;border-radius:50%;pointer-events:none;transform:translate(-50%,-50%) scale(0);
+  background:radial-gradient(circle,rgba(255,255,255,.05) 0%,rgba(255,255,255,.2) 60%,rgba(255,255,255,.5) 90%,rgba(255,255,255,0) 100%);
+  box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.55);animation:drop .7s cubic-bezier(.2,.75,.3,1) forwards}
+.drop::after{content:"";position:absolute;left:24%;top:22%;width:13%;height:13%;border-radius:50%;background:rgba(255,255,255,.5)}
+@keyframes drop{0%{transform:translate(-50%,-50%) scale(0);opacity:1}60%{opacity:.9}100%{transform:translate(-50%,-50%) scale(1);opacity:0}}
+
+/* ── Dosyalar ── */
+.dz{border:1.5px dashed rgba(255,255,255,.28);border-radius:22px;padding:22px;display:flex;flex-direction:column;
+  align-items:center;gap:8px;text-align:center;transition:all .3s var(--spring);background:rgba(255,255,255,.03)}
+.dz.over{border-color:var(--cyan);background:rgba(34,211,238,.12);transform:scale(1.02)}
+.dz .ic{font-size:38px;line-height:1}
+.dz.compact{flex-direction:row;padding:12px 14px;justify-content:space-between}
+.dz.compact .ic,.dz.compact .or{display:none}
+.files{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:6px;min-height:0;padding-right:4px}
+.file{display:flex;align-items:center;gap:10px;padding:8px 8px 8px 12px;border-radius:16px;background:rgba(255,255,255,.06);
+  border:1px solid rgba(255,255,255,.1);animation:pop .4s var(--spring)}
+.file .nm{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13.5px}
+.file .sz{color:var(--sub);font-size:12px}
+.x{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;color:var(--sub);font-size:13px;border:none;background:transparent}
+.x:hover{background:rgba(255,255,255,.12);color:#fff}
+@keyframes pop{from{transform:scale(.85);opacity:0}}
+
+/* ── Radar ── */
+.radar{position:relative;flex:1;min-height:0}
+.ring{position:absolute;left:50%;top:50%;border:1.5px solid rgba(34,211,238,.5);border-radius:50%;
+  transform:translate(-50%,-50%);animation:ring 2.8s linear infinite;width:0;height:0}
+.ring:nth-child(2){animation-delay:-.93s}.ring:nth-child(3){animation-delay:-1.86s}
+@keyframes ring{0%{width:60px;height:60px;opacity:.9}100%{width:min(92%,420px);height:min(92%,420px);opacity:0}}
+.me{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:76px;height:76px;border-radius:50%;
+  display:grid;place-items:center;font-size:32px;background:linear-gradient(135deg,rgba(34,211,238,.95),var(--blue));
+  border:1px solid rgba(255,255,255,.45);box-shadow:0 8px 30px rgba(34,211,238,.35)}
+.empty{position:absolute;left:50%;top:calc(50% + 62px);transform:translateX(-50%);color:var(--sub);font-size:13px;white-space:nowrap}
+.peer{position:absolute;width:110px;display:flex;flex-direction:column;align-items:center;gap:6px;
+  transform:translate(-50%,-50%);transition:left .6s var(--spring),top .6s var(--spring);animation:appear .6s var(--spring)}
+@keyframes appear{from{opacity:0;transform:translate(-50%,-50%) scale(.4)}}
+.bubble{width:82px;height:82px;border-radius:50%;display:grid;place-items:center;font-size:34px;
+  background:linear-gradient(180deg,rgba(255,255,255,.24),rgba(255,255,255,.07));border:1px solid rgba(255,255,255,.4);
+  box-shadow:0 10px 30px rgba(0,0,0,.3),inset 0 1px 0 rgba(255,255,255,.5);animation:bob 3.4s ease-in-out infinite alternate}
+.peer.ready .bubble{background:linear-gradient(135deg,rgba(61,123,255,.85),rgba(155,92,255,.6));box-shadow:0 10px 34px rgba(61,123,255,.5)}
+.bubble:hover{filter:brightness(1.15)}
+@keyframes bob{from{translate:0 -3px}to{translate:0 3px}}
+.pname{font-size:13px;font-weight:600;max-width:110px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center}
+.pip{font-size:11px;color:var(--sub)}
+
+/* ── Aktarımlar ── */
+.trs{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:12px;min-height:0;padding-right:4px}
+.tr{display:flex;gap:12px;align-items:center;animation:pop .4s var(--spring)}
+.tic{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:18px;flex:none;
+  background:linear-gradient(180deg,rgba(255,255,255,.2),rgba(255,255,255,.06));border:1px solid rgba(255,255,255,.3)}
+.tr .body{flex:1;min-width:0}
+.tr .t1{font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bar{height:10px;border-radius:99px;background:rgba(255,255,255,.1);margin:6px 0 4px;overflow:hidden}
+.fill{height:100%;width:0;border-radius:99px;background:linear-gradient(90deg,var(--cyan),var(--blue),var(--purple));
+  transition:width .4s ease;position:relative;overflow:hidden}
+.fill::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(255,255,255,.45),transparent);
+  animation:shine 1.4s linear infinite;transform:translateX(-100%)}
+@keyframes shine{to{transform:translateX(100%)}}
+.ok{color:var(--green)}.err{color:var(--red)}
+.noTr{color:var(--sub);font-size:13px;margin:auto;text-align:center}
+
+/* ── Ayarlar ── */
+.set{display:flex;flex-direction:column;gap:12px;overflow-y:auto}
+.sw{width:52px;height:30px;border-radius:999px;background:rgba(255,255,255,.14);border:1px solid var(--edge);position:relative;flex:none;
+  transition:background .3s}
+.sw::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;
+  box-shadow:0 2px 8px rgba(0,0,0,.35);transition:left .45s var(--spring)}
+.sw.on{background:linear-gradient(135deg,var(--green),#10b981)}
+.sw.on::after{left:25px}
+.cred{font-size:12.5px;color:var(--cyan);font-family:Consolas,monospace}
+
+/* ── Modal ── */
+.modal{position:fixed;inset:0;z-index:10;display:none;place-items:center;background:rgba(3,6,18,.45);
+  backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+.modal.show{display:grid;animation:fade .25s}
+@keyframes fade{from{opacity:0}}
+.card{width:min(460px,92vw);padding:24px;border-radius:30px;animation:rise .5s var(--spring);
+  background:linear-gradient(180deg,rgba(40,48,100,.92),rgba(22,28,68,.92));border:1px solid rgba(255,255,255,.28);
+  box-shadow:0 30px 80px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.3)}
+@keyframes rise{from{transform:translateY(24px) scale(.94);opacity:0}}
+.card h3{font-size:19px;margin:6px 0 4px}
+.list{max-height:170px;overflow-y:auto;margin:12px 0;display:flex;flex-direction:column;gap:4px;font-size:13px}
+.list div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.inp{width:100%;padding:12px 16px;border-radius:16px;border:1px solid var(--edge);background:rgba(255,255,255,.08);
+  color:#fff;font:15px "Segoe UI",sans-serif;outline:none;margin:12px 0 16px;user-select:text}
+.inp:focus{border-color:var(--cyan)}
+.qr{background:#fff;border-radius:22px;padding:14px;display:block;margin:12px auto;width:290px;height:290px}
+.chk{display:flex;align-items:center;gap:10px;font-size:13.5px;margin:6px 0 14px;cursor:pointer}
+.chk .sw{transform:scale(.8);transform-origin:left}
+.toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%) translateY(120px);z-index:20;padding:12px 20px;border-radius:999px;
+  background:rgba(30,38,90,.92);border:1px solid rgba(255,255,255,.3);font-size:14px;transition:transform .5s var(--spring)}
+.toast.show{transform:translateX(-50%) translateY(0)}
+.link{color:var(--sub);font-size:12.5px;text-decoration:underline;cursor:pointer}
+.link:hover{color:#fff}
+</style>
+</head>
+<body>
+<div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div>
+
+<div class="app">
+  <header>
+    <div class="logo">⇅</div>
+    <div>
+      <h1>HızlıAktar</h1>
+      <div class="sub" id="ips"></div>
+    </div>
+    <div class="spacer"></div>
+    <button class="btn liquid" id="nameBtn" title="PC adını değiştir">💻 <span id="pcname"></span> ✎</button>
+  </header>
+
+  <div class="main">
+    <section class="glass panel">
+      <div class="row between">
+        <h2>Ne göndereceksin?</h2>
+        <span class="sub" id="ftotal"></span>
+      </div>
+      <div class="dz" id="dz">
+        <div class="ic">⇪</div>
+        <div><b>Dosyaları buraya sürükle</b><div class="sub or">ya da</div></div>
+        <div class="row">
+          <button class="btn blue liquid" data-cmd="pickFiles">➕ Dosya seç</button>
+          <button class="btn purple liquid" data-cmd="pickFolder">📁 Klasör</button>
+        </div>
+      </div>
+      <div class="files" id="files"></div>
+      <div class="row between" id="fbar" style="display:none">
+        <span class="sub">Gezginde sağ tık → Gönder → HızlıAktar da olur</span>
+        <button class="btn sm liquid" data-cmd="clearFiles">Temizle</button>
+      </div>
+    </section>
+
+    <section class="glass panel">
+      <div class="row between">
+        <div>
+          <h2 id="peerTitle">Yakındaki cihazlar</h2>
+          <div class="sub" id="peerHint">Telefonda HızlıAktar açık olmalı</div>
+        </div>
+        <button class="btn sm liquid" id="ipBtn">IP ile ekle</button>
+      </div>
+      <div class="radar" id="radar">
+        <div class="ring"></div><div class="ring"></div><div class="ring"></div>
+        <div class="me">💻</div>
+        <div class="empty" id="empty">Aranıyor…</div>
+      </div>
+    </section>
+  </div>
+
+  <div class="bottom">
+    <section class="glass panel">
+      <div class="row between">
+        <h2>Aktarımlar</h2>
+        <button class="btn sm liquid" data-cmd="clearDone" id="clearDone" style="display:none">Bitenleri temizle</button>
+      </div>
+      <div class="trs" id="trs"><div class="noTr" id="noTr">Henüz aktarım yok</div></div>
+    </section>
+
+    <section class="glass panel set">
+      <div class="row between">
+        <div>
+          <h2>📡 İnternetsiz mod</h2>
+          <div class="sub" id="hsStatus">Kapalı</div>
+          <div class="cred" id="hsCred"></div>
+        </div>
+        <div class="sw liquid" id="hsSw"></div>
+      </div>
+      <div class="row">
+        <button class="btn sm liquid" data-cmd="qr">📱 Telefonu eşleştir (QR)</button>
+        <button class="btn sm liquid" data-cmd="openFolder">📂 Gelen dosyalar</button>
+        <button class="btn sm liquid" data-cmd="changeFolder">Klasörü değiştir</button>
+      </div>
+      <div class="row between">
+        <span style="font-size:13.5px">Windows açılınca başlat</span>
+        <div class="sw liquid" id="startSw"></div>
+      </div>
+      <div class="sub" id="folder" style="font-size:12px;word-break:break-all"></div>
+      <span class="link" data-cmd="firewall">Telefon PC'yi göremiyorsa: güvenlik duvarı izni ver</span>
+    </section>
+  </div>
+</div>
+
+<!-- Gelen dosya isteği -->
+<div class="modal" id="offerM"><div class="card">
+  <div style="font-size:40px">📥</div>
+  <h3 id="offerT"></h3>
+  <div class="sub" id="offerS"></div>
+  <div class="list" id="offerL"></div>
+  <div class="chk" id="alwaysRow"><div class="sw" id="alwaysSw"></div>Bu cihazdan hep otomatik kabul et</div>
+  <div class="row" style="justify-content:flex-end">
+    <button class="btn liquid" id="offerNo">Reddet</button>
+    <button class="btn green liquid" id="offerYes">Kabul et</button>
+  </div>
+</div></div>
+
+<!-- QR -->
+<div class="modal" id="qrM"><div class="card" style="text-align:center">
+  <h3>Telefonu eşleştir</h3>
+  <div class="sub">Telefonda HızlıAktar → "PC ile eşleştir (QR okut)" → bu kodu okut</div>
+  <img class="qr" id="qrImg" alt="QR">
+  <div class="sub" id="qrNote"></div>
+  <div class="row" style="justify-content:center;margin-top:14px"><button class="btn blue liquid" data-close="qrM">Tamam</button></div>
+</div></div>
+
+<!-- Metin sorma -->
+<div class="modal" id="askM"><div class="card">
+  <h3 id="askT"></h3>
+  <div class="sub" id="askS"></div>
+  <input class="inp" id="askI" spellcheck="false">
+  <div class="row" style="justify-content:flex-end">
+    <button class="btn liquid" data-close="askM">Vazgeç</button>
+    <button class="btn blue liquid" id="askOk">Tamam</button>
+  </div>
+</div></div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const post = o => { try { window.chrome.webview.postMessage(o); } catch (e) {} };
+let S = null;
+
+// ── Damla efekti: dokunulan yerden saydam su damlası yayılır ──
+document.addEventListener('pointerdown', e => {
+  const el = e.target.closest('.liquid');
+  if (!el) return;
+  const r = el.getBoundingClientRect();
+  const d = document.createElement('span');
+  d.className = 'drop';
+  const size = Math.max(r.width, r.height) * 2.4;
+  d.style.width = d.style.height = size + 'px';
+  d.style.left = (e.clientX - r.left) + 'px';
+  d.style.top = (e.clientY - r.top) + 'px';
+  el.appendChild(d);
+  setTimeout(() => d.remove(), 750);
+});
+
+document.addEventListener('click', e => {
+  const c = e.target.closest('[data-cmd]');
+  if (c) post({ cmd: c.dataset.cmd });
+  const x = e.target.closest('[data-close]');
+  if (x) hide(x.dataset.close);
+});
+document.addEventListener('contextmenu', e => e.preventDefault());
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') { hide('qrM'); hide('askM'); }
+});
+
+const show = id => $('#' + id).classList.add('show');
+const hide = id => $('#' + id).classList.remove('show');
+
+function toast(t) {
+  const el = $('#toast');
+  el.textContent = t;
+  el.classList.add('show');
+  clearTimeout(toast.h);
+  toast.h = setTimeout(() => el.classList.remove('show'), 2600);
+}
+
+function fmt(b) {
+  if (b >= 1073741824) return (b / 1073741824).toFixed(2).replace('.', ',') + ' GB';
+  if (b >= 1048576) return (b / 1048576).toFixed(1).replace('.', ',') + ' MB';
+  if (b >= 1024) return Math.round(b / 1024) + ' KB';
+  return b + ' B';
+}
+function spd(b) { return b >= 1048576 ? (b / 1048576).toFixed(1).replace('.', ',') + ' MB/sn' : Math.round(b / 1024) + ' KB/sn'; }
+function emo(n) {
+  const x = (n.split('.').pop() || '').toLowerCase();
+  if (['jpg','jpeg','png','gif','webp','heic','bmp'].includes(x)) return '🖼️';
+  if (['mp4','mov','mkv','avi','webm','3gp'].includes(x)) return '🎬';
+  if (['mp3','m4a','wav','ogg','flac','aac','opus'].includes(x)) return '🎵';
+  if (x === 'pdf') return '📕';
+  if (['zip','rar','7z'].includes(x)) return '🗜️';
+  if (x === 'apk') return '📦';
+  return '📄';
+}
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+
+// ── Sürükle bırak ──
+const dz = $('#dz');
+['dragenter', 'dragover'].forEach(t => document.addEventListener(t, e => { e.preventDefault(); dz.classList.add('over'); }));
+document.addEventListener('dragleave', e => { if (!e.relatedTarget) dz.classList.remove('over'); });
+document.addEventListener('drop', e => {
+  e.preventDefault();
+  dz.classList.remove('over');
+  const files = e.dataTransfer && e.dataTransfer.files;
+  if (files && files.length) {
+    try { window.chrome.webview.postMessageWithAdditionalObjects({ cmd: 'drop' }, files); } catch (err) {}
+  }
+});
+
+// ── Dosya listesi ──
+let fileSig = null;
+function renderFiles(files, total) {
+  const sig = files.map(f => f.path).join('|');
+  if (sig === fileSig) return;
+  fileSig = sig;
+  const box = $('#files');
+  box.replaceChildren();
+  files.forEach(f => {
+    const row = el('div', 'file');
+    row.append(el('span', null, emo(f.name)), el('span', 'nm', f.name), el('span', 'sz', fmt(f.size)));
+    const x = el('button', 'x liquid', '✕');
+    x.onclick = () => post({ cmd: 'removeFile', path: f.path });
+    row.append(x);
+    box.append(row);
+  });
+  dz.classList.toggle('compact', files.length > 0);
+  $('#fbar').style.display = files.length ? 'flex' : 'none';
+  $('#ftotal').textContent = files.length ? files.length + ' dosya · ' + fmt(total) : '';
+}
+
+// ── Radar ──
+const peerEls = new Map();
+function renderPeers(peers, hasFiles) {
+  const radar = $('#radar');
+  const ids = new Set(peers.map(p => p.id));
+  for (const [id, e] of peerEls) if (!ids.has(id)) { e.remove(); peerEls.delete(id); }
+  const n = peers.length;
+  const w = radar.clientWidth, h = radar.clientHeight;
+  const rad = Math.max(70, Math.min(w, h) / 2 - 62);
+  peers.forEach((p, i) => {
+    let e = peerEls.get(p.id);
+    if (!e) {
+      e = el('div', 'peer');
+      const b = el('div', 'bubble liquid');
+      b.onclick = () => {
+        if (!S || !S.files.length) { toast('Önce göndereceğin dosyaları ekle'); return; }
+        post({ cmd: 'send', id: e.dataset.id });
+        toast('Gönderiliyor → ' + e.dataset.name);
+      };
+      e.append(b, el('div', 'pname'), el('div', 'pip'));
+      radar.append(e);
+      peerEls.set(p.id, e);
+    }
+    e.dataset.id = p.id;
+    e.dataset.name = p.name;
+    e.querySelector('.bubble').textContent = p.os === 'windows' ? '💻' : '📱';
+    e.querySelector('.bubble').style.animationDelay = (-i * 0.7) + 's';
+    e.querySelector('.pname').textContent = p.name;
+    e.querySelector('.pip').textContent = p.ip;
+    e.classList.toggle('ready', hasFiles);
+    const a = (-90 + i * 360 / n) * Math.PI / 180;
+    e.style.left = (w / 2 + Math.cos(a) * rad) + 'px';
+    e.style.top = (h / 2 + Math.sin(a) * rad) + 'px';
+  });
+  $('#empty').style.display = n ? 'none' : 'block';
+  $('#peerTitle').textContent = hasFiles && n ? 'Göndermek için cihaza tıkla' : 'Yakındaki cihazlar';
+  $('#peerHint').textContent = n ? (hasFiles ? 'Dosyalar hazır' : 'Önce soldan dosya ekle')
+                                 : 'Telefonda HızlıAktar açık olmalı (aynı Wi-Fi ya da internetsiz mod)';
+}
+window.addEventListener('resize', () => { if (S) renderPeers(S.peers, S.files.length > 0); });
+
+// ── Aktarımlar ──
+const trEls = new Map();
+function renderTransfers(list) {
+  const box = $('#trs');
+  const ids = new Set(list.map(t => t.id));
+  for (const [id, e] of trEls) if (!ids.has(id)) { e.remove(); trEls.delete(id); }
+  list.forEach(t => {
+    let e = trEls.get(t.id);
+    if (!e) {
+      e = el('div', 'tr');
+      const ic = el('div', 'tic', t.incoming ? '↓' : '↑');
+      ic.style.color = t.incoming ? 'var(--cyan)' : 'var(--purple)';
+      const body = el('div', 'body');
+      body.append(el('div', 't1'), el('div', 'bar'), el('div', 'sub t2'));
+      body.querySelector('.bar').append(el('div', 'fill'));
+      e.append(ic, body);
+      box.prepend(e);
+      trEls.set(t.id, e);
+    }
+    e.querySelector('.t1').textContent = (t.incoming ? 'Gelen' : 'Giden') + ' · ' + t.peer +
+      (t.finished ? '' : (t.current ? ' — ' + t.current : ''));
+    const bar = e.querySelector('.bar');
+    const t2 = e.querySelector('.t2');
+    if (!t.finished) {
+      bar.style.display = 'block';
+      bar.firstChild.style.width = t.percent + '%';
+      t2.className = 'sub t2';
+      t2.textContent = t.status || ('%' + t.percent + ' · ' + fmt(t.done) + ' / ' + fmt(t.total) + ' · ' + spd(t.speed) +
+        ' · ' + Math.min(t.filesDone + 1, t.count) + '/' + t.count + ' dosya');
+    } else {
+      bar.style.display = 'none';
+      if (t.success) {
+        t2.className = 't2 ok';
+        t2.textContent = '✓ ' + t.count + ' dosya · ' + fmt(t.total) + ' · ort. ' + spd(t.speed);
+      } else {
+        t2.className = 't2 err';
+        t2.textContent = '✗ ' + (t.error || 'Hata');
+      }
+    }
+  });
+  $('#noTr').style.display = list.length ? 'none' : 'block';
+  $('#clearDone').style.display = list.some(t => t.finished) ? 'inline-block' : 'none';
+}
+
+function onState(s) {
+  S = s;
+  $('#pcname').textContent = s.me.name;
+  $('#ips').textContent = 'Gelen dosyalar: ' + s.me.folder + (s.me.ips.length ? '   ·   IP: ' + s.me.ips.join(', ') : '');
+  $('#folder').textContent = s.me.folder;
+  renderFiles(s.files, s.total);
+  renderPeers(s.peers, s.files.length > 0);
+  renderTransfers(s.transfers);
+  $('#hsSw').classList.toggle('on', s.hotspot.on);
+  $('#hsStatus').textContent = s.hotspot.on ? s.hotspot.status : 'Kapalı — açınca telefon interneti kesilmeden PC\'ye bağlanabilir';
+  $('#hsCred').textContent = s.hotspot.running ? 'Ağ: ' + s.hotspot.ssid + '   Şifre: ' + s.hotspot.pass : '';
+  $('#startSw').classList.toggle('on', s.startup);
+}
+
+// ── Gelen istek ──
+let offerId = 0, always = false;
+function onOffer(m) {
+  offerId = m.id;
+  always = false;
+  $('#alwaysSw').classList.remove('on');
+  $('#offerT').textContent = m.sender + ' dosya göndermek istiyor';
+  $('#offerS').textContent = m.count + ' dosya · ' + fmt(m.total);
+  const l = $('#offerL');
+  l.replaceChildren();
+  m.files.forEach(f => l.append(el('div', null, emo(f.name) + '  ' + f.name + '  (' + fmt(f.size) + ')')));
+  if (m.count > m.files.length) l.append(el('div', 'sub', '… ve ' + (m.count - m.files.length) + ' dosya daha'));
+  show('offerM');
+}
+$('#alwaysRow').onclick = () => { always = !always; $('#alwaysSw').classList.toggle('on', always); };
+$('#offerYes').onclick = () => { post({ cmd: 'offerReply', id: offerId, ok: true, always }); hide('offerM'); };
+$('#offerNo').onclick = () => { post({ cmd: 'offerReply', id: offerId, ok: false, always: false }); hide('offerM'); };
+
+// ── Ayar anahtarları ──
+$('#hsSw').onclick = () => post({ cmd: 'hotspot', on: !(S && S.hotspot.on) });
+$('#startSw').onclick = () => post({ cmd: 'startup', on: !(S && S.startup) });
+
+// ── Metin sorma ──
+let askCb = null;
+function ask(title, sub, val, cb) {
+  $('#askT').textContent = title;
+  $('#askS').textContent = sub;
+  $('#askI').value = val || '';
+  askCb = cb;
+  show('askM');
+  setTimeout(() => $('#askI').focus(), 60);
+}
+$('#askOk').onclick = () => { const v = $('#askI').value.trim(); hide('askM'); if (v && askCb) askCb(v); };
+$('#askI').addEventListener('keydown', e => { if (e.key === 'Enter') $('#askOk').click(); });
+$('#nameBtn').onclick = () => ask('PC adı', 'Telefonda bu PC hangi isimle görünsün?', S ? S.me.name : '', v => post({ cmd: 'rename', name: v }));
+$('#ipBtn').onclick = () => ask('IP ile cihaz ekle', 'Telefon otomatik çıkmazsa telefonun IP adresini gir (telefonda Ayarlar → Wi-Fi → bağlı ağın detayında yazar).', '', v => post({ cmd: 'addIp', ip: v }));
+
+// ── PC'den gelen mesajlar ──
+window.chrome.webview.addEventListener('message', e => {
+  const m = e.data;
+  if (!m || !m.type) return;
+  if (m.type === 'state') onState(m);
+  else if (m.type === 'offer') onOffer(m);
+  else if (m.type === 'offerClose') { if (offerId === m.id) hide('offerM'); }
+  else if (m.type === 'qr') { $('#qrImg').src = m.png; $('#qrNote').textContent = m.note; show('qrM'); }
+  else if (m.type === 'toast') toast(m.text);
+});
+post({ cmd: 'ready' });
+</script>
+</body>
+</html>

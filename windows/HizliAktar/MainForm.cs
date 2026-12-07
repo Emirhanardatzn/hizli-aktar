@@ -3,11 +3,16 @@ using System.Diagnostics;
 using System.IO.Pipes;
 using System.Media;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
 using Microsoft.Win32;
+using QRCoder;
 
 namespace HizliAktar;
 
+/// <summary>Ana pencere: içinde modern HTML arayüzü (WebView2) çalışır, tüm iş burada yapılır.</summary>
 public class MainForm : Form
 {
     readonly Settings st = Settings.Load();
@@ -16,33 +21,35 @@ public class MainForm : Form
     readonly TransferServer server;
     readonly HotspotManager hotspot = new();
     readonly NotifyIcon tray;
+    readonly WebView2 web;
     readonly System.Windows.Forms.Timer uiTimer = new() { Interval = 400 };
     readonly List<string> pending = new();
-    readonly Dictionary<int, ListViewItem> trItems = new();
+    readonly Dictionary<string, long> sizeCache = new();
+    readonly Dictionary<int, TaskCompletionSource<(bool, bool)>> offers = new();
     readonly bool startHidden;
+    bool webReady;
     bool exiting;
     bool balloonOpensFolder;
     bool trayHintShown;
-    string peerSig = "";
-
-    // Kontroller
-    Label lblTitle = null!, lblSub = null!, lblFilesInfo = null!, lblPeersHint = null!, lblHotspot = null!, lblActive = null!;
-    ListView lvFiles = null!, lvPeers = null!, lvTransfers = null!;
-    CheckBox chkOffline = null!, chkStartup = null!;
-    ProgressBar pbActive = null!;
+    bool startupOn;
+    int offerSeq;
+    string lastState = "";
 
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    static readonly Color Bg = Color.FromArgb(7, 11, 26);
+
+    [DllImport("dwmapi.dll")]
+    static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int val, int size);
 
     public MainForm(string[] args)
     {
         Text = "HızlıAktar";
         Icon = Util.AppIcon();
-        Font = new Font("Segoe UI", 10f);
+        BackColor = Bg;
         AutoScaleMode = AutoScaleMode.Dpi;
-        MinimumSize = new Size(900, 640);
-        Size = new Size(1040, 760);
+        MinimumSize = new Size(980, 700);
+        Size = new Size(1200, 800);
         StartPosition = FormStartPosition.CenterScreen;
-        AllowDrop = true;
 
         startHidden = args.Contains("--tray") && args.All(a => a.StartsWith("--"));
         if (startHidden)
@@ -51,7 +58,8 @@ public class MainForm : Form
             ShowInTaskbar = false;
         }
 
-        BuildUi();
+        web = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = Bg };
+        Controls.Add(web);
 
         disco = new Discovery(st);
         server = new TransferServer(st, transfers, disco, AskAcceptAsync);
@@ -60,156 +68,24 @@ public class MainForm : Form
         tray.DoubleClick += (_, _) => ShowMain();
         tray.BalloonTipClicked += (_, _) => { if (balloonOpensFolder) OpenFolder(); else ShowMain(); };
 
-        transfers.Finished += t => { try { BeginInvoke(() => OnTransferFinished(t)); } catch { } };
-        hotspot.StatusChanged += s => { try { BeginInvoke(new Action(UpdateHotspotLabel)); } catch { } };
-        uiTimer.Tick += (_, _) => RefreshUi();
-
-        DragEnter += OnDragEnter;
-        DragDrop += OnDragDrop;
+        transfers.Finished += t => { try { BeginInvoke(new Action(() => OnTransferFinished(t))); } catch { } };
+        uiTimer.Tick += (_, _) => PushState(false);
+        startupOn = IsStartup();
 
         AddPaths(args.Where(a => !a.StartsWith("--")));
     }
 
-    // ───────────────────────── Arayüz ─────────────────────────
-
-    void BuildUi()
+    protected override void OnHandleCreated(EventArgs e)
     {
-        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 4, Padding = new Padding(12) };
-        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        root.RowStyles.Add(new RowStyle(SizeType.Percent, 55));
-        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        root.RowStyles.Add(new RowStyle(SizeType.Percent, 45));
-        Controls.Add(root);
-
-        // Başlık
-        var header = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, Dock = DockStyle.Fill, WrapContents = false };
-        lblTitle = new Label { AutoSize = true, Font = new Font("Segoe UI", 16f, FontStyle.Bold), Cursor = Cursors.Hand };
-        lblTitle.Click += (_, _) => RenamePc();
-        lblSub = new Label { AutoSize = true, ForeColor = Color.DimGray };
-        header.Controls.Add(lblTitle);
-        header.Controls.Add(lblSub);
-        root.Controls.Add(header, 0, 0);
-        root.SetColumnSpan(header, 2);
-
-        // Gönderilecek dosyalar
-        var gFiles = new GroupBox { Text = "1) Gönderilecek dosyalar", Dock = DockStyle.Fill, Padding = new Padding(8) };
-        var tFiles = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1 };
-        tFiles.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        tFiles.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        tFiles.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        lvFiles = MakeList(("Dosya", 300), ("Boyut", 100));
-        lvFiles.AllowDrop = true;
-        lvFiles.DragEnter += OnDragEnter;
-        lvFiles.DragDrop += OnDragDrop;
-        lvFiles.KeyDown += (_, e) => { if (e.KeyCode == Keys.Delete) RemoveSelectedFiles(); };
-        var fb = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill };
-        fb.Controls.Add(MakeButton("➕ Dosya ekle", (_, _) => PickFiles()));
-        fb.Controls.Add(MakeButton("📁 Klasör ekle", (_, _) => PickFolder()));
-        fb.Controls.Add(MakeButton("Seçileni çıkar", (_, _) => RemoveSelectedFiles()));
-        fb.Controls.Add(MakeButton("Temizle", (_, _) => { pending.Clear(); RefreshFiles(); }));
-        lblFilesInfo = new Label { AutoSize = true, ForeColor = Color.DimGray, Padding = new Padding(2, 4, 2, 2) };
-        tFiles.Controls.Add(lvFiles, 0, 0);
-        tFiles.Controls.Add(fb, 0, 1);
-        tFiles.Controls.Add(lblFilesInfo, 0, 2);
-        gFiles.Controls.Add(tFiles);
-        root.Controls.Add(gFiles, 0, 1);
-
-        // Yakındaki cihazlar
-        var gPeers = new GroupBox { Text = "2) Yakındaki cihazlar", Dock = DockStyle.Fill, Padding = new Padding(8) };
-        var tPeers = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1 };
-        tPeers.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        tPeers.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        tPeers.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        lvPeers = MakeList(("Cihaz", 240), ("Tür", 80), ("IP", 120));
-        lvPeers.MultiSelect = false;
-        lvPeers.DoubleClick += (_, _) => SendToSelected();
-        var pb = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill };
-        var btnSend = MakeButton("🚀 Seçili cihaza gönder", (_, _) => SendToSelected());
-        btnSend.Font = new Font("Segoe UI", 11f, FontStyle.Bold);
-        btnSend.Height = 42;
-        pb.Controls.Add(btnSend);
-        pb.Controls.Add(MakeButton("IP ile ekle", async (_, _) => await AddByIp()));
-        lblPeersHint = new Label
+        base.OnHandleCreated(e);
+        try
         {
-            AutoSize = true, ForeColor = Color.DimGray, Padding = new Padding(2, 4, 2, 2),
-            Text = "Aranıyor… Telefonda HızlıAktar açık olmalı.",
-        };
-        tPeers.Controls.Add(lvPeers, 0, 0);
-        tPeers.Controls.Add(pb, 0, 1);
-        tPeers.Controls.Add(lblPeersHint, 0, 2);
-        gPeers.Controls.Add(tPeers);
-        root.Controls.Add(gPeers, 1, 1);
-
-        // İnternetsiz mod + ayarlar
-        var gOff = new GroupBox { Text = "📡 İnternetsiz mod ve ayarlar", Dock = DockStyle.Fill, AutoSize = true, Padding = new Padding(8) };
-        var fo = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.LeftToRight };
-        chkOffline = new CheckBox { Text = "PC kendi Wi-Fi ağını açsın (internet gerekmez)", AutoSize = true, Checked = st.OfflineMode, Margin = new Padding(3, 10, 12, 3) };
-        chkOffline.CheckedChanged += (_, _) =>
-        {
-            st.OfflineMode = chkOffline.Checked;
-            st.Save();
-            if (chkOffline.Checked) hotspot.Start(st.ApSsid, st.ApPass); else hotspot.Stop();
-        };
-        lblHotspot = new Label { AutoSize = true, Text = "Durum: Kapalı", ForeColor = Color.DarkSlateBlue, Margin = new Padding(3, 11, 16, 3) };
-        fo.Controls.Add(chkOffline);
-        fo.Controls.Add(lblHotspot);
-        fo.SetFlowBreak(lblHotspot, true);
-        fo.Controls.Add(MakeButton("📱 Telefonu eşleştir (QR)", (_, _) => ShowPairQr()));
-        fo.Controls.Add(MakeButton("📂 Gelen dosyalar klasörü", (_, _) => OpenFolder()));
-        fo.Controls.Add(MakeButton("Klasörü değiştir", (_, _) => ChangeFolder()));
-        fo.Controls.Add(MakeButton("Güvenlik duvarı izni", (_, _) => EnsureFirewall(true)));
-        chkStartup = new CheckBox { Text = "Windows açılınca başlat", AutoSize = true, Checked = IsStartup(), Margin = new Padding(12, 10, 3, 3) };
-        chkStartup.CheckedChanged += (_, _) => SetStartup(chkStartup.Checked);
-        fo.Controls.Add(chkStartup);
-        gOff.Controls.Add(fo);
-        root.Controls.Add(gOff, 0, 2);
-        root.SetColumnSpan(gOff, 2);
-
-        // Aktarımlar
-        var gTr = new GroupBox { Text = "Aktarımlar", Dock = DockStyle.Fill, Padding = new Padding(8) };
-        var tTr = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1 };
-        tTr.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        tTr.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        tTr.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        var activeRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, AutoSize = true };
-        activeRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 60));
-        activeRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 40));
-        pbActive = new ProgressBar { Dock = DockStyle.Fill, Height = 22, Maximum = 100 };
-        lblActive = new Label { AutoSize = true, Text = "Aktif aktarım yok", Margin = new Padding(8, 3, 3, 3) };
-        activeRow.Controls.Add(pbActive, 0, 0);
-        activeRow.Controls.Add(lblActive, 1, 0);
-        lvTransfers = MakeList(("Yön", 90), ("Cihaz", 150), ("Dosya", 240), ("İlerleme", 170), ("Hız", 100), ("Durum", 200));
-        var tb = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill };
-        tb.Controls.Add(MakeButton("Bitenleri temizle", (_, _) => ClearFinished()));
-        tTr.Controls.Add(activeRow, 0, 0);
-        tTr.Controls.Add(lvTransfers, 0, 1);
-        tTr.Controls.Add(tb, 0, 2);
-        gTr.Controls.Add(tTr);
-        root.Controls.Add(gTr, 0, 3);
-        root.SetColumnSpan(gTr, 2);
-
-        UpdateHeader();
-        RefreshFiles();
-    }
-
-    static ListView MakeList(params (string Title, int Width)[] cols)
-    {
-        var lv = new ListView
-        {
-            View = View.Details, FullRowSelect = true, HideSelection = false, Dock = DockStyle.Fill, GridLines = false,
-        };
-        foreach (var (t, w) in cols) lv.Columns.Add(t, w);
-        typeof(ListView).GetProperty("DoubleBuffered", BindingFlags.NonPublic | BindingFlags.Instance)?.SetValue(lv, true);
-        return lv;
-    }
-
-    static Button MakeButton(string text, EventHandler onClick)
-    {
-        var b = new Button { Text = text, AutoSize = true, Height = 36, Padding = new Padding(6, 2, 6, 2) };
-        b.Click += onClick;
-        return b;
+            int on = 1;
+            DwmSetWindowAttribute(Handle, 20, ref on, 4);          // koyu başlık çubuğu
+            int caption = 0x001A0B07;                               // #070B1A (BGR)
+            DwmSetWindowAttribute(Handle, 35, ref caption, 4);     // Windows 11 başlık rengi
+        }
+        catch { }
     }
 
     ContextMenuStrip BuildTrayMenu()
@@ -222,13 +98,6 @@ public class MainForm : Form
         return m;
     }
 
-    void UpdateHeader()
-    {
-        lblTitle.Text = $"HızlıAktar — {st.Name}  ✎";
-        var ips = Discovery.LocalIps();
-        lblSub.Text = $"Gelen dosyalar: {st.SaveFolder}" + (ips.Count > 0 ? $"     IP: {string.Join(", ", ips)}" : "");
-    }
-
     // ───────────────────────── Yaşam döngüsü ─────────────────────────
 
     protected override void OnLoad(EventArgs e)
@@ -239,7 +108,6 @@ public class MainForm : Form
             st.FirstRunDone = true;
             st.Save();
             SetStartup(true);
-            chkStartup.Checked = true;
         }
         EnsureFirewall(false);
         try { server.Start(); }
@@ -252,7 +120,46 @@ public class MainForm : Form
         if (st.OfflineMode) hotspot.Start(st.ApSsid, st.ApPass);
         EnsureSendTo();
         StartPipeServer();
+        InitWeb();
         uiTimer.Start();
+    }
+
+    async void InitWeb()
+    {
+        try
+        {
+            var udf = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HizliAktar", "WebView2");
+            var env = await CoreWebView2Environment.CreateAsync(null, udf);
+            await web.EnsureCoreWebView2Async(env);
+            var cw = web.CoreWebView2;
+            cw.Settings.AreDefaultContextMenusEnabled = false;
+            cw.Settings.AreDevToolsEnabled = false;
+            cw.Settings.IsStatusBarEnabled = false;
+            cw.Settings.IsZoomControlEnabled = false;
+            cw.Settings.AreBrowserAcceleratorKeysEnabled = false;
+            cw.NewWindowRequested += (_, a) => a.Handled = true;
+            cw.WebMessageReceived += OnWebMessage;
+            cw.NavigateToString(LoadUi());
+        }
+        catch (WebView2RuntimeNotFoundException)
+        {
+            var r = MessageBox.Show(this,
+                "Yeni arayüz için Microsoft Edge WebView2 gerekiyor (ücretsiz, Microsoft'un kendi bileşeni).\n\nİndirme sayfası açılsın mı?",
+                "HızlıAktar", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
+            if (r == DialogResult.Yes)
+                Process.Start(new ProcessStartInfo("https://go.microsoft.com/fwlink/p/?LinkId=2124703") { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "Arayüz açılamadı: " + ex.Message, "HızlıAktar", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    static string LoadUi()
+    {
+        using var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("HizliAktar.ui.html")!;
+        using var r = new StreamReader(s);
+        return r.ReadToEnd();
     }
 
     protected override void OnShown(EventArgs e)
@@ -303,17 +210,124 @@ public class MainForm : Form
         TopMost = false;
     }
 
+    // ───────────────────────── Arayüzle konuşma ─────────────────────────
+
+    void Post(JsonObject o)
+    {
+        if (!webReady) return;
+        try { web.CoreWebView2?.PostWebMessageAsJson(o.ToJsonString()); } catch { }
+    }
+
+    void Toast(string text) => Post(new JsonObject { ["type"] = "toast", ["text"] = text });
+
+    void OnWebMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
+    {
+        JsonObject? m;
+        try { m = JsonNode.Parse(e.WebMessageAsJson) as JsonObject; } catch { return; }
+        if (m == null) return;
+        try
+        {
+            switch ((string?)m["cmd"])
+            {
+                case "ready":
+                    webReady = true;
+                    lastState = "";
+                    break;
+                case "pickFiles": PickFiles(); break;
+                case "pickFolder": PickFolder(); break;
+                case "drop":
+                    var paths = new List<string>();
+                    if (e.AdditionalObjects != null)
+                        foreach (var o in e.AdditionalObjects)
+                            if (o is CoreWebView2File f) paths.Add(f.Path);
+                    AddPaths(paths);
+                    break;
+                case "removeFile": pending.Remove((string?)m["path"] ?? ""); break;
+                case "clearFiles": pending.Clear(); break;
+                case "send": SendTo((string?)m["id"] ?? ""); break;
+                case "addIp": _ = AddByIp((string?)m["ip"] ?? ""); break;
+                case "offerReply":
+                    if (offers.Remove((int?)m["id"] ?? -1, out var tcs))
+                        tcs.TrySetResult(((bool?)m["ok"] ?? false, (bool?)m["always"] ?? false));
+                    break;
+                case "hotspot": SetHotspot((bool?)m["on"] ?? false); break;
+                case "qr": ShowQr(); break;
+                case "openFolder": OpenFolder(); break;
+                case "changeFolder": ChangeFolder(); break;
+                case "firewall": EnsureFirewall(true); break;
+                case "startup": SetStartup((bool?)m["on"] ?? false); break;
+                case "rename":
+                    var n = ((string?)m["name"])?.Trim();
+                    if (!string.IsNullOrEmpty(n)) { st.Name = n; st.Save(); }
+                    break;
+                case "clearDone": transfers.RemoveFinished(); break;
+            }
+        }
+        catch { }
+        PushState(true);
+    }
+
+    void PushState(bool force)
+    {
+        if (!webReady) return;
+        var json = BuildState().ToJsonString();
+        if (!force && json == lastState) return;
+        lastState = json;
+        try { web.CoreWebView2?.PostWebMessageAsJson(json); } catch { }
+    }
+
+    JsonObject BuildState()
+    {
+        long total = 0;
+        var files = new JsonArray();
+        foreach (var p in pending)
+        {
+            if (!sizeCache.TryGetValue(p, out var len))
+            {
+                try { len = new FileInfo(p).Length; } catch { len = 0; }
+                sizeCache[p] = len;
+            }
+            total += len;
+            files.Add(new JsonObject { ["path"] = p, ["name"] = Path.GetFileName(p), ["size"] = len });
+        }
+
+        var peers = new JsonArray();
+        foreach (var p in disco.Peers)
+            peers.Add(new JsonObject { ["id"] = p.Id, ["name"] = p.Name, ["os"] = p.Os, ["ip"] = p.Ip });
+
+        var trs = new JsonArray();
+        foreach (var t in transfers.Snapshot())
+        {
+            trs.Add(new JsonObject
+            {
+                ["id"] = t.Id, ["incoming"] = t.Incoming, ["peer"] = t.Peer, ["count"] = t.Count,
+                ["filesDone"] = t.FilesDone, ["current"] = t.Current, ["status"] = t.Status,
+                ["finished"] = t.Finished, ["success"] = t.Success, ["error"] = t.Error,
+                ["done"] = t.Done, ["total"] = t.Total, ["speed"] = Math.Round(t.Speed), ["percent"] = t.Percent,
+            });
+        }
+
+        var ips = new JsonArray();
+        foreach (var ip in Discovery.LocalIps()) ips.Add(ip);
+
+        return new JsonObject
+        {
+            ["type"] = "state",
+            ["me"] = new JsonObject { ["name"] = st.Name, ["folder"] = st.SaveFolder, ["ips"] = ips },
+            ["files"] = files,
+            ["total"] = total,
+            ["peers"] = peers,
+            ["transfers"] = trs,
+            ["hotspot"] = new JsonObject
+            {
+                ["on"] = st.OfflineMode, ["running"] = hotspot.Running, ["status"] = hotspot.Status,
+                ["ssid"] = hotspot.ActualSsid ?? st.ApSsid, ["pass"] = hotspot.ActualPass ?? st.ApPass,
+            },
+            ["startup"] = startupOn,
+        };
+    }
+
     // ───────────────────────── Dosya seçimi ─────────────────────────
-
-    void OnDragEnter(object? s, DragEventArgs e)
-    {
-        if (e.Data?.GetDataPresent(DataFormats.FileDrop) == true) e.Effect = DragDropEffects.Copy;
-    }
-
-    void OnDragDrop(object? s, DragEventArgs e)
-    {
-        if (e.Data?.GetData(DataFormats.FileDrop) is string[] paths) AddPaths(paths);
-    }
 
     void AddPaths(IEnumerable<string> paths)
     {
@@ -330,7 +344,7 @@ public class MainForm : Form
             }
             catch { }
         }
-        RefreshFiles();
+        PushState(true);
     }
 
     void PickFiles()
@@ -345,60 +359,25 @@ public class MainForm : Form
         if (d.ShowDialog(this) == DialogResult.OK) AddPaths(new[] { d.SelectedPath });
     }
 
-    void RemoveSelectedFiles()
-    {
-        foreach (ListViewItem it in lvFiles.SelectedItems) pending.Remove((string)it.Tag!);
-        RefreshFiles();
-    }
-
-    void RefreshFiles()
-    {
-        lvFiles.BeginUpdate();
-        lvFiles.Items.Clear();
-        long total = 0;
-        foreach (var p in pending)
-        {
-            long len = 0;
-            try { len = new FileInfo(p).Length; } catch { }
-            total += len;
-            lvFiles.Items.Add(new ListViewItem(new[] { Path.GetFileName(p), Util.Size(len) }) { Tag = p, ToolTipText = p });
-        }
-        lvFiles.EndUpdate();
-        lblFilesInfo.Text = pending.Count == 0
-            ? "Dosyaları buraya sürükleyip bırakabilirsin. Gezginde sağ tık → Gönder → HızlıAktar da olur."
-            : $"{pending.Count} dosya · {Util.Size(total)}";
-    }
-
     // ───────────────────────── Gönderme ─────────────────────────
 
-    Peer? SelectedPeer() => lvPeers.SelectedItems.Count > 0 ? lvPeers.SelectedItems[0].Tag as Peer : null;
-
-    void SendToSelected()
+    void SendTo(string id)
     {
-        var p = SelectedPeer();
-        if (p == null)
-        {
-            MessageBox.Show(this, "Önce sağdaki listeden bir cihaz seç.", "HızlıAktar", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return;
-        }
-        if (pending.Count == 0)
-        {
-            MessageBox.Show(this, "Önce göndermek istediğin dosyaları ekle (ya da pencereye sürükle).", "HızlıAktar", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return;
-        }
+        var p = disco.Peers.FirstOrDefault(x => x.Id == id);
+        if (p == null) { Toast("Cihaz artık görünmüyor"); return; }
+        if (pending.Count == 0) { Toast("Önce dosya ekle"); return; }
         var list = pending.ToList();
         pending.Clear();
-        RefreshFiles();
         _ = Task.Run(() => TransferClient.Send(st, p, list, transfers));
     }
 
-    async Task AddByIp()
+    async Task AddByIp(string ip)
     {
-        using var f = new PromptForm("IP ile cihaz ekle", "Telefon uygulamasındaki cihaz listesinin altında IP yazar. O adresi gir:");
-        if (f.ShowDialog(this) != DialogResult.OK || f.Value.Length == 0) return;
-        var p = await disco.Probe(f.Value);
-        MessageBox.Show(this, p != null ? $"Eklendi: {p.Name}" : $"{f.Value} adresinde HızlıAktar bulunamadı.", "HızlıAktar");
-        peerSig = "";
+        ip = ip.Trim();
+        if (ip.Length == 0) return;
+        var p = await disco.Probe(ip);
+        Toast(p != null ? $"Eklendi: {p.Name}" : $"{ip} adresinde HızlıAktar bulunamadı");
+        PushState(true);
     }
 
     // ───────────────────────── Alma ─────────────────────────
@@ -408,14 +387,41 @@ public class MainForm : Form
         var tcs = new TaskCompletionSource<(bool, bool)>(TaskCreationOptions.RunContinuationsAsynchronously);
         try
         {
-            BeginInvoke(() =>
+            BeginInvoke(new Action(() =>
             {
+                ShowMain();
                 SystemSounds.Asterisk.Play();
-                var f = new AcceptForm(o);
-                f.FormClosed += (_, _) => tcs.TrySetResult((f.Accepted, f.Always));
-                f.Show();
-                f.Activate();
-            });
+                if (!webReady)
+                {
+                    // Arayüz yoksa klasik pencereyle sor
+                    var f = new AcceptForm(o);
+                    f.FormClosed += (_, _) => tcs.TrySetResult((f.Accepted, f.Always));
+                    f.Show();
+                    f.Activate();
+                    return;
+                }
+                int id = ++offerSeq;
+                offers[id] = tcs;
+                var files = new JsonArray();
+                foreach (var f in o.Files.Take(40)) files.Add(new JsonObject { ["name"] = f.Name, ["size"] = f.Size });
+                Post(new JsonObject
+                {
+                    ["type"] = "offer", ["id"] = id, ["sender"] = o.SenderName,
+                    ["count"] = o.Files.Count, ["total"] = o.Total, ["files"] = files,
+                });
+                var timer = new System.Windows.Forms.Timer { Interval = 120_000 };
+                timer.Tick += (_, _) =>
+                {
+                    timer.Stop();
+                    timer.Dispose();
+                    if (offers.Remove(id, out var t))
+                    {
+                        t.TrySetResult((false, false));
+                        Post(new JsonObject { ["type"] = "offerClose", ["id"] = id });
+                    }
+                };
+                timer.Start();
+            }));
         }
         catch { tcs.TrySetResult((false, false)); }
         return tcs.Task;
@@ -429,6 +435,7 @@ public class MainForm : Form
             Balloon($"📤 {t.Count} dosya gönderildi", $"{t.Peer} · {Util.Size(t.Total)} · ort. {Util.Speed(t.Speed)}", false);
         else
             Balloon(t.Incoming ? "Dosya alınamadı" : "Dosya gönderilemedi", $"{t.Peer}: {t.Error}", false);
+        PushState(true);
     }
 
     void Balloon(string title, string text, bool opensFolder)
@@ -437,119 +444,32 @@ public class MainForm : Form
         tray.ShowBalloonTip(5000, title, text, ToolTipIcon.Info);
     }
 
-    // ───────────────────────── Ekran yenileme ─────────────────────────
-
-    void RefreshUi()
-    {
-        RefreshPeers();
-        RefreshTransfers();
-    }
-
-    void RefreshPeers()
-    {
-        var ps = disco.Peers;
-        var sig = string.Join("|", ps.Select(p => p.Id + p.Name + p.Ip));
-        if (sig == peerSig) return;
-        peerSig = sig;
-        var sel = SelectedPeer()?.Id;
-        lvPeers.BeginUpdate();
-        lvPeers.Items.Clear();
-        foreach (var p in ps)
-        {
-            var it = new ListViewItem(new[]
-            {
-                (p.Os == "windows" ? "💻 " : "📱 ") + p.Name,
-                p.Os == "android" ? "Telefon" : "PC",
-                p.Ip,
-            }) { Tag = p };
-            lvPeers.Items.Add(it);
-            if (p.Id == sel) it.Selected = true;
-        }
-        if (lvPeers.SelectedItems.Count == 0 && lvPeers.Items.Count == 1) lvPeers.Items[0].Selected = true;
-        lvPeers.EndUpdate();
-        lblPeersHint.Text = ps.Count == 0
-            ? "Aranıyor… Telefonda HızlıAktar açık ve aynı Wi-Fi'da (ya da internetsiz modda) olmalı."
-            : "Cihaza çift tıkla ya da seçip \"Gönder\"e bas.";
-    }
-
-    void RefreshTransfers()
-    {
-        var all = transfers.Snapshot();
-        foreach (var t in all)
-        {
-            if (!trItems.TryGetValue(t.Id, out var it))
-            {
-                it = new ListViewItem(Enumerable.Repeat("", 6).ToArray()) { Tag = t };
-                trItems[t.Id] = it;
-                lvTransfers.Items.Insert(0, it);
-            }
-            Set(it, 0, t.Incoming ? "↓ Gelen" : "↑ Giden");
-            Set(it, 1, t.Peer);
-            Set(it, 2, t.Finished ? $"{t.Count} dosya" : $"{Math.Min(t.FilesDone + 1, t.Count)}/{t.Count} · {t.Current}");
-            Set(it, 3, $"%{t.Percent} · {Util.Size(t.Done)} / {Util.Size(t.Total)}");
-            Set(it, 4, t.Done > 0 ? Util.Speed(t.Speed) : "");
-            Set(it, 5, t.Finished ? (t.Success ? "✓ Tamamlandı" : "✗ " + t.Error) : (t.Status ?? "Aktarılıyor…"));
-            var color = t.Finished ? (t.Success ? Color.DarkGreen : Color.Firebrick) : SystemColors.WindowText;
-            if (it.ForeColor != color) it.ForeColor = color;
-        }
-
-        var active = all.Where(t => !t.Finished).ToList();
-        if (active.Count == 0)
-        {
-            pbActive.Value = 0;
-            lblActive.Text = "Aktif aktarım yok";
-        }
-        else
-        {
-            long total = active.Sum(t => t.Total), done = active.Sum(t => t.Done);
-            int pct = total > 0 ? (int)Math.Min(100, done * 100 / total) : 0;
-            pbActive.Value = pct;
-            lblActive.Text = $"%{pct} · {Util.Speed(active.Sum(t => t.Speed))}";
-        }
-    }
-
-    static void Set(ListViewItem it, int i, string text)
-    {
-        if (it.SubItems[i].Text != text) it.SubItems[i].Text = text;
-    }
-
-    void ClearFinished()
-    {
-        foreach (var id in transfers.RemoveFinished())
-        {
-            if (trItems.Remove(id, out var it)) lvTransfers.Items.Remove(it);
-        }
-    }
-
     // ───────────────────────── Ayarlar ─────────────────────────
 
-    void UpdateHotspotLabel()
+    void SetHotspot(bool on)
     {
-        lblHotspot.Text = "Durum: " + hotspot.Status +
-            (hotspot.Running ? $"    Ağ adı: {hotspot.ActualSsid}    Şifre: {hotspot.ActualPass}" : "");
+        st.OfflineMode = on;
+        st.Save();
+        if (on) hotspot.Start(st.ApSsid, st.ApPass); else hotspot.Stop();
     }
 
-
-    void RenamePc()
-    {
-        using var f = new PromptForm("PC adı", "Telefonda bu PC hangi isimle görünsün?", st.Name);
-        if (f.ShowDialog(this) == DialogResult.OK && f.Value.Length > 0)
-        {
-            st.Name = f.Value;
-            st.Save();
-            UpdateHeader();
-        }
-    }
-
-    void ShowPairQr()
+    void ShowQr()
     {
         var payload = new JsonObject
         {
             ["app"] = Proto.App, ["t"] = "pair", ["id"] = st.Id, ["name"] = st.Name,
-            ["ssid"] = hotspot.Running ? hotspot.ActualSsid ?? st.ApSsid : st.ApSsid, ["pass"] = hotspot.Running ? hotspot.ActualPass ?? st.ApPass : st.ApPass, ["key"] = st.PairKey,
+            ["ssid"] = hotspot.ActualSsid ?? st.ApSsid, ["pass"] = hotspot.ActualPass ?? st.ApPass, ["key"] = st.PairKey,
         }.ToJsonString();
-        using var f = new QrForm(payload, hotspot.Running ? hotspot.ActualSsid ?? st.ApSsid : st.ApSsid);
-        f.ShowDialog(this);
+        using var gen = new QRCodeGenerator();
+        using var data = gen.CreateQrCode(payload, QRCodeGenerator.ECCLevel.M);
+        var png = new PngByteQRCode(data).GetGraphic(10);
+        Post(new JsonObject
+        {
+            ["type"] = "qr",
+            ["png"] = "data:image/png;base64," + Convert.ToBase64String(png),
+            ["note"] = st.OfflineMode ? "Bir kere yeterli. Sonra telefonda \"Bağlan\" demen yeter."
+                                      : "Not: İnternetsiz bağlantı için sağ alttan \"İnternetsiz mod\"u da aç.",
+        });
     }
 
     void OpenFolder()
@@ -569,7 +489,6 @@ public class MainForm : Form
         {
             st.SaveFolder = d.SelectedPath;
             st.Save();
-            UpdateHeader();
         }
     }
 
@@ -583,7 +502,7 @@ public class MainForm : Form
         catch { return false; }
     }
 
-    static void SetStartup(bool on)
+    void SetStartup(bool on)
     {
         try
         {
@@ -592,6 +511,7 @@ public class MainForm : Form
             else k.DeleteValue("HizliAktar", false);
         }
         catch { }
+        startupOn = IsStartup();
     }
 
     /// <summary>Telefonun PC'yi görebilmesi için Windows Güvenlik Duvarı'na izin kuralı ekler.</summary>
@@ -624,7 +544,7 @@ public class MainForm : Form
             p?.WaitForExit(20000);
             st.FirewallExe = exe;
             st.Save();
-            if (force) MessageBox.Show(this, "Güvenlik duvarı izni verildi.", "HızlıAktar");
+            if (force) Toast("Güvenlik duvarı izni verildi ✓");
         }
         catch (Win32Exception)
         {
@@ -668,11 +588,11 @@ public class MainForm : Form
                     using var r = new StreamReader(srv);
                     var txt = await r.ReadToEndAsync();
                     var lines = txt.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-                    BeginInvoke(() =>
+                    BeginInvoke(new Action(() =>
                     {
                         AddPaths(lines.Where(l => !l.StartsWith("--")));
                         ShowMain();
-                    });
+                    }));
                 }
                 catch { await Task.Delay(500); }
             }
