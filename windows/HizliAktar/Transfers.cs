@@ -58,10 +58,13 @@ public class TransferServer
                 switch ((string?)first["t"])
                 {
                     case "hello":
-                        Proto.Write(ns, new JsonObject
+                        Proto.Write(ns, disco.Hello());
+                        if ((string?)first["id"] is string peerId && !string.IsNullOrWhiteSpace(peerId) && peerId != st.Id &&
+                            c.Client.RemoteEndPoint is IPEndPoint remote && (int?)first["port"] == Proto.TcpPort)
                         {
-                            ["t"] = "hello", ["id"] = st.Id, ["name"] = st.Name, ["os"] = "windows", ["port"] = Proto.TcpPort,
-                        });
+                            disco.Upsert(new Peer { Id = peerId, Name = (string?)first["name"] ?? "Cihaz",
+                                Os = (string?)first["os"] ?? "?", Ip = remote.Address.ToString() });
+                        }
                         break;
                     case "key":
                         var ip = (c.Client.RemoteEndPoint as IPEndPoint)?.Address.ToString() ?? "";

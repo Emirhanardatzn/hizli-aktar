@@ -15,6 +15,7 @@ import java.net.DatagramSocket
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.MulticastSocket
 import java.net.NetworkInterface
 import java.net.Socket
 import java.util.Collections
@@ -75,7 +76,7 @@ class Discovery(private val ctx: Context) {
         if (socket != null) return
         if (!lowPower) acquireLock()
         val s = try {
-            DatagramSocket(null).apply {
+            MulticastSocket(null as java.net.SocketAddress?).apply {
                 reuseAddress = true
                 broadcast = true
                 bind(InetSocketAddress(Proto.UDP_PORT))
@@ -89,7 +90,7 @@ class Discovery(private val ctx: Context) {
         thread(isDaemon = true, name = "disc-rx") { rxLoop(s, g) }
         thread(isDaemon = true, name = "disc-tx") { txLoop(s, g) }
         // Son görülen cihazları hemen yokla (yayın engelli ağlarda da bulunsun)
-        Prefs.lastIps().forEach { ip -> pool.execute { probe(ip, 1500) } }
+        (Prefs.lastIps() + Prefs.pairedPc?.ips.orEmpty()).distinct().forEach { ip -> pool.execute { probe(ip, 1500) } }
     }
 
     /** Kapanırken diğer cihazlara "çıkıyorum" der. */
@@ -140,7 +141,7 @@ class Discovery(private val ctx: Context) {
 
     private fun broadcastAddresses(): List<InetAddress> {
         val list = mutableListOf<InetAddress>()
-        try { list.add(InetAddress.getByName("255.255.255.255")) } catch (_: Exception) {}
+        try { list.add(InetAddress.getByName("255.255.255.255")); list.add(InetAddress.getByName(GROUP)) } catch (_: Exception) {}
         try {
             val ifs = NetworkInterface.getNetworkInterfaces()
             while (ifs != null && ifs.hasMoreElements()) {
@@ -163,6 +164,19 @@ class Discovery(private val ctx: Context) {
     }
 
     private fun txLoop(s: DatagramSocket, g: Int) {
+        if (s is MulticastSocket) {
+            val group = InetSocketAddress(GROUP, Proto.UDP_PORT)
+            try {
+                for (network in Collections.list(NetworkInterface.getNetworkInterfaces())) {
+                    try {
+                        if (network.isUp && !network.isLoopback && network.supportsMulticast() &&
+                            network.interfaceAddresses.any { it.address is Inet4Address }) {
+                            s.joinGroup(group, network)
+                        }
+                    } catch (_: Exception) {}
+                }
+            } catch (e: Exception) { Log.w(TAG, "multicast", e) }
+        }
         // Açılışta hızlı bir patlama, sonra düzenli aralık
         repeat(3) {
             if (g != gen.get()) return
@@ -236,8 +250,9 @@ class Discovery(private val ctx: Context) {
         Socket().use { s ->
             s.connect(InetSocketAddress(ip, Proto.TCP_PORT), timeout)
             s.soTimeout = timeout
-            Proto.write(BufferedOutputStream(s.getOutputStream()), JSONObject().put("t", "hello"))
+            Proto.write(BufferedOutputStream(s.getOutputStream()), Hub.helloJson())
             val j = Proto.read(BufferedInputStream(s.getInputStream()))
+            require(j.optString("t") == "hello" && j.getString("id").isNotBlank())
             val p = Peer(
                 id = j.getString("id"),
                 name = j.optString("name", "Cihaz"),
@@ -262,6 +277,8 @@ class Discovery(private val ctx: Context) {
                 socket?.let { s -> repeat(3) { sendAnnounce(s); Thread.sleep(150) } }
                 val mine = HashSet<String>()
                 val targets = LinkedHashSet<String>()
+                targets.addAll(Prefs.pairedPc?.ips.orEmpty())
+                targets.addAll(Prefs.lastIps())
                 _peers.value.values.forEach { targets.add(it.ip) }
                 try {
                     val ifs = NetworkInterface.getNetworkInterfaces()
@@ -293,6 +310,7 @@ class Discovery(private val ctx: Context) {
     }
 
     companion object {
+        private const val GROUP = "239.255.71.100"
         private const val TAG = "HizliDiscovery"
     }
 }

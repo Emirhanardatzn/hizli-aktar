@@ -817,6 +817,7 @@ fun SettingsScreen() {
         else {
             Prefs.pairedPc = pc
             Prefs.trust(pc.id, pc.name)
+            thread(isDaemon = true) { pc.ips.any { Hub.discovery.probe(it, 1500)?.id == pc.id } }
             paired = pc
             trusted = Prefs.trustedDevices()
             toast(ctx, "${pc.name} ile eşleştin")

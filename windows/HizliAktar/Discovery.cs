@@ -17,6 +17,7 @@ public class Discovery
     readonly ConcurrentDictionary<string, Peer> peers = new();
     readonly ConcurrentDictionary<string, bool> probing = new();
     readonly CancellationTokenSource cts = new();
+    static readonly IPAddress Group = IPAddress.Parse("239.255.71.100");
     UdpClient? udp;
     volatile bool scanning;
 
@@ -39,6 +40,10 @@ public class Discovery
         catch { }
         udp.EnableBroadcast = true;
         udp.Client.Bind(new IPEndPoint(IPAddress.Any, Proto.UdpPort));
+        foreach (var local in Interfaces().Select(x => x.Local).Distinct())
+        {
+            try { udp.JoinMulticastGroup(Group, local); } catch (SocketException) { }
+        }
         _ = Task.Run(RxLoop);
         _ = Task.Run(TxLoop);
         // Son görülen cihazları hemen yokla
@@ -71,6 +76,12 @@ public class Discovery
         st.RefreshTrustedName(p.Id, p.Name);
         if (isNew) st.RememberIp(p.Ip);
     }
+
+    public JsonObject Hello() => new()
+    {
+        ["t"] = "hello", ["id"] = st.Id, ["name"] = st.Name,
+        ["os"] = "windows", ["port"] = Proto.TcpPort,
+    };
 
     byte[] Announce(bool reply) => Encoding.UTF8.GetBytes(new JsonObject
     {
@@ -144,6 +155,8 @@ public class Discovery
                 {
                     using var s = new UdpClient(new IPEndPoint(local, 0)) { EnableBroadcast = true };
                     await s.SendAsync(data, data.Length, new IPEndPoint(bcast, Proto.UdpPort));
+                    s.Client.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.MulticastInterface, local.GetAddressBytes());
+                    await s.SendAsync(data, data.Length, new IPEndPoint(Group, Proto.UdpPort));
                 }
                 catch { }
             }
@@ -241,8 +254,9 @@ public class Discovery
             c.ReceiveTimeout = timeout;
             c.SendTimeout = timeout;
             var ns = c.GetStream();
-            Proto.Write(ns, new JsonObject { ["t"] = "hello" });
+            Proto.Write(ns, Hello());
             var j = Proto.Read(ns);
+            if ((string?)j["t"] != "hello" || string.IsNullOrWhiteSpace((string?)j["id"])) return null;
             var p = new Peer
             {
                 Id = (string)j["id"]!,

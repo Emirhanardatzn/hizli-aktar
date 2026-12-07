@@ -26,7 +26,7 @@ public class MainForm : Form
     bool webFailed;
     readonly System.Windows.Forms.Timer uiTimer = new() { Interval = 400 };
     readonly List<PendingFile> pending = new();
-    DateTime lastLanPhone = DateTime.MinValue;
+    DateTime lastLanPhone = DateTime.UtcNow;
     DateTime hotspotChanged = DateTime.MinValue;
     readonly Dictionary<string, long> sizeCache = new();
     readonly Dictionary<int, (TaskCompletionSource<(bool, bool)> Tcs, JsonObject Payload)> offers = new();
@@ -561,12 +561,12 @@ public class MainForm : Form
         bool busy = transfers.Snapshot().Any(t => !t.Finished);
         if (onLan) lastLanPhone = now;
         if ((now - hotspotChanged).TotalSeconds < 8 || busy) return;
-        if (hotspot.Running && !onHotspot && Discovery.LocalIps().Count > 0 && (onLan || (now - hotspotChanged).TotalSeconds > 60))
+        if (hotspot.Running && !onHotspot && onLan)
         {
             hotspot.Stop();
             hotspotChanged = now;
         }
-        else if (!onLan && !hotspot.Running && Discovery.LocalIps().Count == 0
+        else if (!onLan && !hotspot.Running
                  && (now - lastLanPhone).TotalSeconds > 15 && !hotspot.Status.StartsWith("Açılamadı"))
         {
             hotspot.Start(st.ApSsid, st.ApPass);
@@ -692,8 +692,11 @@ public class MainForm : Form
 
     void ShowQr()
     {
+        var addresses = new JsonArray();
+        foreach (var ip in Discovery.LocalIps()) addresses.Add(ip);
         var payload = new JsonObject
         {
+            ["ips"] = addresses,
             ["app"] = Proto.App, ["t"] = "pair", ["id"] = st.Id, ["name"] = st.Name,
             ["ssid"] = hotspot.ActualSsid ?? st.ApSsid, ["pass"] = hotspot.ActualPass ?? st.ApPass, ["key"] = st.PairKey,
         }.ToJsonString();

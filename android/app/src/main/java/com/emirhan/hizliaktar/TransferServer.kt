@@ -62,7 +62,15 @@ class TransferServer(private val ctx: Context) {
                 val out = BufferedOutputStream(s.getOutputStream(), 64 shl 10)
                 val first = Proto.read(inp)
                 when (first.optString("t")) {
-                    "hello" -> Proto.write(out, Hub.helloJson())
+                    "hello" -> {
+                        Proto.write(out, Hub.helloJson())
+                        val id = first.optString("id")
+                        val ip = s.inetAddress.hostAddress
+                        if (id.isNotBlank() && id != Prefs.deviceId && ip != null && first.optInt("port") == Proto.TCP_PORT) {
+                            Hub.discovery.upsert(Peer(id, first.optString("name", "Cihaz"), first.optString("os", "?"),
+                                ip, Proto.TCP_PORT, SystemClock.elapsedRealtime()))
+                        }
+                    }
                     "key" -> session(s, first, inp, out)
                 }
             }

@@ -101,16 +101,21 @@ data class PairedPc(
     val ssid: String,
     val pass: String,
     val key: String,
+    val ips: List<String> = emptyList(),
 ) {
     fun toJson(): String = JSONObject()
-        .put("id", id).put("name", name).put("ssid", ssid).put("pass", pass).put("key", key)
+        .put("id", id).put("name", name).put("ssid", ssid).put("pass", pass).put("key", key).put("ips", org.json.JSONArray(ips))
         .toString()
 
     companion object {
         fun fromJson(s: String?): PairedPc? = try {
             if (s == null) null else {
                 val j = JSONObject(s)
-                PairedPc(j.getString("id"), j.getString("name"), j.getString("ssid"), j.getString("pass"), j.getString("key"))
+                PairedPc(j.getString("id"), j.getString("name"), j.getString("ssid"), j.getString("pass"), j.getString("key"),
+                    j.optJSONArray("ips")?.let { ips ->
+                        (0 until minOf(ips.length(), 16)).map { ips.optString(it) }
+                            .filter { android.util.Patterns.IP_ADDRESS.matcher(it).matches() && ':' !in it }
+                    } ?: emptyList())
             }
         } catch (e: Exception) {
             null
