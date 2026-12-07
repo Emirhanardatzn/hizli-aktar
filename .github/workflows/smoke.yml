@@ -59,4 +59,5 @@ jobs:
           echo "=== crash ==="; cat crash.txt || true
           echo "=== fatal ==="; cat fatal.txt || true
           gh release delete smoke --yes --cleanup-tag --repo "${{ github.repository }}" || true
+          find . -maxdepth 1 -name '*.txt' -empty -delete
           gh release create smoke *.png *.txt --repo "${{ github.repository }}" --prerelease --title "Telefon testi" --notes "Emülatör ekran görüntüleri"
