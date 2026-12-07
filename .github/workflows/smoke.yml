@@ -1,0 +1,56 @@
+name: Telefonda dene
+
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: [Derle]
+    types: [completed]
+
+jobs:
+  smoke:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: APK'yı al
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release download latest --repo "${{ github.repository }}" --pattern HizliAktar.apk
+      - name: KVM aç
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Emülatörde aç
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: false
+          script: |
+            adb install -r HizliAktar.apk
+            adb shell pm grant com.emirhan.hizliaktar android.permission.POST_NOTIFICATIONS || true
+            adb logcat -c
+            adb shell am start -n com.emirhan.hizliaktar/.MainActivity
+            sleep 15
+            adb exec-out screencap -p > 1-gonder.png
+            adb shell wm size > size.txt
+            adb shell wm density >> size.txt
+            adb shell input tap 540 2160 || true
+            sleep 3
+            adb exec-out screencap -p > 2-gecmis.png
+            adb shell input tap 820 2160 || true
+            sleep 3
+            adb exec-out screencap -p > 3-ayarlar.png
+            adb shell pidof com.emirhan.hizliaktar > pid.txt || echo "CALISMIYOR" > pid.txt
+            adb logcat -d -b crash > crash.txt || true
+            adb logcat -d -s AndroidRuntime:E > fatal.txt || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: telefon-testi
+          path: |
+            *.png
+            *.txt
