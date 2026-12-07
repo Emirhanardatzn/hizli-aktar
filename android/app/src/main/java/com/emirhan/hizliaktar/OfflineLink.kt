@@ -32,7 +32,7 @@ object OfflineLink {
 
     private val handler = Handler(Looper.getMainLooper())
     private var p2p: WifiP2pManager? = null
-    private var channel: WifiP2pManager.Channel? = null
+    @Volatile private var channel: WifiP2pManager.Channel? = null
     private var wifiCb: ConnectivityManager.NetworkCallback? = null
 
     fun connect(ctx: Context, pc: PairedPc) {
@@ -66,6 +66,68 @@ object OfflineLink {
         } catch (e: Exception) {
             handler.post(doConnect)
         }
+    }
+
+    /** Connect to the radio selected in Android's nearby list, without saved credentials. */
+    @SuppressLint("MissingPermission")
+    fun connectNearby(ctx: Context, peer: DirectPeer) {
+        val app = ctx.applicationContext
+        disconnect(app)
+        val mgr = app.getSystemService(WifiP2pManager::class.java) ?: return
+        val ch = mgr.initialize(app, Looper.getMainLooper(), null) ?: return
+        p2p = mgr
+        channel = ch
+        mode = Mode.P2P
+        app.getSystemService(ConnectivityManager::class.java)?.bindProcessToNetwork(null)
+        state.value = "${peer.name} ile bağlantı kuruluyor…"
+        val config = WifiP2pConfig().apply {
+            deviceAddress = peer.address
+            wps.setup = android.net.wifi.WpsInfo.PBC
+            groupOwnerIntent = 0
+        }
+        fun fail(message: String) {
+            if (channel !== ch) return
+            disconnect(app)
+            state.value = message
+        }
+        fun watchGroup() {
+            if (channel !== ch || !connected.value) return
+            mgr.requestConnectionInfo(ch) { info ->
+                if (channel !== ch) return@requestConnectionInfo
+                if (info?.groupFormed != true) fail("Wi-Fi Direct bağlantısı kapandı.")
+                else handler.postDelayed({ watchGroup() }, 4000)
+            }
+        }
+        fun checkGroup(attempt: Int) {
+            if (channel !== ch) return
+            mgr.requestConnectionInfo(ch) { info ->
+                if (channel !== ch) return@requestConnectionInfo
+                if (info?.groupFormed == true) {
+                    val owner = info.groupOwnerAddress?.hostAddress
+                    state.value = "Wi-Fi Direct bağlı. HızlıAktar aranıyor…"
+                    thread(isDaemon = true) {
+                        repeat(8) {
+                            if (channel !== ch) return@thread
+                            val found = if (!info.isGroupOwner && owner != null) Hub.discovery.probe(owner, 1500)
+                                else Hub.discovery.peers.value.values.firstOrNull { it.os == "windows" }
+                            if (found != null) {
+                                handler.post { if (channel === ch) { connected.value = true; state.value = "${found.name} bağlı"; watchGroup() } }
+                                return@thread
+                            }
+                            Thread.sleep(800)
+                        }
+                        handler.post { fail("Wi-Fi Direct kuruldu, ancak bilgisayardaki HızlıAktar yanıt vermedi.") }
+                    }
+                } else if (attempt < 30) handler.postDelayed({ checkGroup(attempt + 1) }, 1000)
+                else fail("Bilgisayar Wi-Fi Direct bağlantısını tamamlamadı. PC'de bağlantı isteği varsa kabul et.")
+            }
+        }
+        try {
+            mgr.connect(ch, config, object : WifiP2pManager.ActionListener {
+                override fun onSuccess() { checkGroup(0) }
+                override fun onFailure(reason: Int) { fail("Wi-Fi Direct bağlantısı kurulamadı (kod $reason).") }
+            })
+        } catch (e: Exception) { fail("Bağlantı başlatılamadı: ${e.localizedMessage}") }
     }
 
     @SuppressLint("MissingPermission")

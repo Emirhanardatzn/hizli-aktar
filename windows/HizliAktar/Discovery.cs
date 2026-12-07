@@ -46,6 +46,7 @@ public class Discovery
         }
         _ = Task.Run(RxLoop);
         _ = Task.Run(TxLoop);
+        _ = Task.Run(BrowseServices);
         // Son görülen cihazları hemen yokla
         foreach (var ip in st.LastIps.ToList()) _ = Probe(ip, 1500);
     }
@@ -165,6 +166,25 @@ public class Discovery
         foreach (var ep in Targets())
         {
             try { await udp!.SendAsync(data, data.Length, ep); } catch { }
+        }
+    }
+
+    async Task BrowseServices()
+    {
+        while (!cts.IsCancellationRequested)
+        {
+            try
+            {
+                var hosts = await Zeroconf.ZeroconfResolver.ResolveAsync("_hizliaktar._tcp.local.",
+                    scanTime: TimeSpan.FromSeconds(2), cancellationToken: cts.Token);
+                var ips = hosts.SelectMany(h => h.IPAddresses).Distinct()
+                    .Where(ip => IPAddress.TryParse(ip, out var a) && a.AddressFamily == AddressFamily.InterNetwork);
+                await Task.WhenAll(ips.Select(ip => Probe(ip, 1500)));
+            }
+            catch (OperationCanceledException) { return; }
+            catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex); }
+            try { await Task.Delay(peers.IsEmpty ? 4000 : 20000, cts.Token); }
+            catch (OperationCanceledException) { return; }
         }
     }
 

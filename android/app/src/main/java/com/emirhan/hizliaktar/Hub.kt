@@ -34,6 +34,7 @@ object Hub {
         private set
     lateinit var server: TransferServer
         private set
+    private lateinit var lanService: LanService
     private var inited = false
 
     val transfers = MutableStateFlow<List<Transfer>>(emptyList())
@@ -57,6 +58,7 @@ object Hub {
         Prefs.init(app)
         HistoryStore.init(app)
         Notifs.ensureChannels(app)
+        lanService = LanService(app)
         discovery = Discovery(app)
         server = TransferServer(app)
         inited = true
@@ -201,6 +203,7 @@ object Hub {
         discovery.start()
         try {
             server.start()
+            lanService.start()
         } catch (e: Exception) {
             Log.e("Hub", "server start", e)
         }
@@ -212,6 +215,7 @@ object Hub {
         networking = false
         stopWifiWatch()
         discovery.stop()
+        lanService.stop()
         server.stop()
         ShareServer.stop()
     }

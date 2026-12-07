@@ -78,6 +78,14 @@ public class MainForm : Form
 
 
         disco = new Discovery(st);
+        hotspot.PeerConnected += ip => _ = Task.Run(async () =>
+        {
+            for (int attempt = 0; attempt < 6; attempt++)
+            {
+                if (await disco.Probe(ip, 1500) != null) return;
+                await Task.Delay(1000);
+            }
+        });
         server = new TransferServer(st, transfers, disco, AskAcceptAsync, (who, text) => { try { BeginInvoke(new Action(() => OnText(who, text))); } catch { } });
 
         tray = new NotifyIcon { Icon = Icon, Text = "HızlıAktar", Visible = true, ContextMenuStrip = BuildTrayMenu() };
@@ -561,7 +569,7 @@ public class MainForm : Form
         bool busy = transfers.Snapshot().Any(t => !t.Finished);
         if (onLan) lastLanPhone = now;
         if ((now - hotspotChanged).TotalSeconds < 8 || busy) return;
-        if (hotspot.Running && !onHotspot && onLan)
+        if (hotspot.Running && !hotspot.HasDirectClient && !onHotspot && onLan)
         {
             hotspot.Stop();
             hotspotChanged = now;

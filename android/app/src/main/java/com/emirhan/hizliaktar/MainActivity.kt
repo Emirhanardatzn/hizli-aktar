@@ -142,10 +142,12 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         Hub.onUiStart()
+        if (ContextCompat.checkSelfPermission(this, offlinePermission()) == PackageManager.PERMISSION_GRANTED) DirectDiscovery.start(this)
     }
 
     override fun onStop() {
         super.onStop()
+        DirectDiscovery.stop()
         Hub.onUiStop()
     }
 
@@ -333,6 +335,13 @@ fun HomeScreen(act: MainActivity, onShare: () -> Unit) {
     var showIp by remember { mutableStateOf(false) }
     var showText by remember { mutableStateOf(false) }
     val paired = remember { Prefs.pairedPc }
+    val directPeers by DirectDiscovery.peers.collectAsState()
+    val directStatus by DirectDiscovery.status.collectAsState()
+    var nearbyAllowed by remember { mutableStateOf(ContextCompat.checkSelfPermission(ctx, offlinePermission()) == PackageManager.PERMISSION_GRANTED) }
+    val nearPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        nearbyAllowed = allowed
+        if (allowed) DirectDiscovery.start(ctx)
+    }
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -448,7 +457,21 @@ fun HomeScreen(act: MainActivity, onShare: () -> Unit) {
                     }
                     Card {
                         if (peers.isEmpty()) {
-                            Column(Modifier.padding(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 6.dp)) {
+                            if (!nearbyAllowed) {
+                                ListRow(title = "Yakındaki cihazları bul", subtitle = "Wi-Fi Direct ile bilgisayarları göster",
+                                    leading = { RoundIcon(Icons.Signal) }, trailing = { Text("İzin ver", style = Type.button) },
+                                    onClick = { nearPerm.launch(offlinePermission()) })
+                            }
+                            directPeers.forEach { candidate ->
+                                ListRow(title = candidate.name,
+                                    subtitle = if (candidate.marked) "HızlıAktar · Wi-Fi Direct" else "Wi-Fi Direct cihazı",
+                                    leading = { RoundIcon(Icons.Signal) }, trailing = { Text("Bağlan", style = Type.button) },
+                                    onClick = { OfflineLink.connectNearby(ctx, candidate) })
+                            }
+                            if (offlineState.isNotBlank() || directStatus.isNotBlank()) {
+                                Text(offlineState.ifBlank { directStatus }, modifier = Modifier.padding(12.dp), style = Type.caption, color = Ha.slate)
+                            }
+                            if (directPeers.isEmpty()) Column(Modifier.padding(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 6.dp)) {
                                 Text("Yakında kimse görünmüyor", style = Type.bodyStrong, color = Ha.ink)
                                 Spacer(Modifier.height(4.dp))
                                 Text(

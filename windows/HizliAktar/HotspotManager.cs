@@ -12,6 +12,11 @@ public class HotspotManager
     WiFiDirectAdvertisementPublisher? pub;
     WiFiDirectConnectionListener? listener;
     readonly List<WiFiDirectDevice> devices = new();
+    public event Action<string>? PeerConnected;
+    public bool HasDirectClient
+    {
+        get { lock (devices) return devices.Count != 0; }
+    }
     public event Action<string>? StatusChanged;
     public string Status { get; private set; } = "Kapalı";
     public bool Running { get; private set; }
@@ -26,11 +31,24 @@ public class HotspotManager
             var p = new WiFiDirectAdvertisementPublisher();
             p.Advertisement.IsAutonomousGroupOwnerEnabled = true;
             p.Advertisement.ListenStateDiscoverability = WiFiDirectAdvertisementListenStateDiscoverability.Normal;
+            // Public application marker only. Never advertise pairing keys or passwords.
+            try
+            {
+                using var oui = new Windows.Storage.Streams.DataWriter();
+                oui.WriteBytes(new byte[] { 0x02, 0x48, 0x41 });
+                using var payload = new Windows.Storage.Streams.DataWriter();
+                payload.WriteString("HizliAktar/1");
+                p.Advertisement.InformationElements.Add(new WiFiDirectInformationElement
+                    { Oui = oui.DetachBuffer(), OuiType = 1, Value = payload.DetachBuffer() });
+            }
+            catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex); }
+            p.Advertisement.SupportedConfigurationMethods.Add(WiFiDirectConfigurationMethod.PushButton);
             p.Advertisement.LegacySettings.IsEnabled = true;
             p.Advertisement.LegacySettings.Ssid = ssid;
             p.Advertisement.LegacySettings.Passphrase = new PasswordCredential { Password = pass };
             p.StatusChanged += (s, e) =>
             {
+                if (!ReferenceEquals(pub, p)) return;
                 switch (e.Status)
                 {
                     case WiFiDirectAdvertisementPublisherStatus.Started:
@@ -58,24 +76,44 @@ public class HotspotManager
             };
 
             // Bağlanmak isteyen cihazları otomatik kabul et
+            var ui = SynchronizationContext.Current ?? throw new InvalidOperationException("Pencere hazır değil.");
             var l = new WiFiDirectConnectionListener();
-            l.ConnectionRequested += async (_, e) =>
+            l.ConnectionRequested += (_, args) =>
             {
-                try
+                var request = args.GetConnectionRequest();
+                ui.Post(async _ =>
                 {
-                    var req = e.GetConnectionRequest();
-                    var dev = await WiFiDirectDevice.FromIdAsync(req.DeviceInformation.Id);
-                    if (dev != null) lock (devices) devices.Add(dev);
-                }
-                catch { }
+                    using (request)
+                    {
+                        if (!ReferenceEquals(pub, p)) return;
+                        try
+                        {
+                            var dev = await WiFiDirectDevice.FromIdAsync(request.DeviceInformation.Id);
+                            if (dev == null) { Set("Bağlantı isteği kabul edilemedi"); return; }
+                            lock (devices)
+                            {
+                                if (!ReferenceEquals(pub, p)) { dev.Dispose(); return; }
+                                devices.Add(dev);
+                            }
+                            dev.ConnectionStatusChanged += (device, change) =>
+                            {
+                                if (device.ConnectionStatus != WiFiDirectConnectionStatus.Disconnected) return;
+                                lock (devices) { if (devices.Remove(device)) device.Dispose(); }
+                            };
+                            foreach (var ep in dev.GetConnectionEndpointPairs())
+                                PeerConnected?.Invoke(ep.RemoteHostName.CanonicalName);
+                        }
+                        catch (Exception ex) { if (ReferenceEquals(pub, p)) Set("Bağlantı hatası: " + ex.Message); }
+                    }
+                }, null);
             };
             listener = l;
 
             ActualSsid = ssid;
             ActualPass = pass;
-            p.Start();
             pub = p;
             Set("Açılıyor…");
+            p.Start();
         }
         catch (Exception ex)
         {
