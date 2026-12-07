@@ -359,8 +359,29 @@ fun HomeScreen(act: MainActivity, onShare: () -> Unit) {
     }
     val mediaPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { act.addUris(it) }
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { act.addUris(it) }
+    var pairedNow by remember { mutableStateOf(paired) }
     val offlinePerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        paired?.let { OfflineLink.connect(ctx, it) }
+        pairedNow?.let { OfflineLink.connect(ctx, it) }
+    }
+    val joinPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        pairedNow?.let { pc -> if (peersMap.values.none { it.id == pc.id }) OfflineLink.connect(ctx, pc, auto = true) }
+    }
+    val pairScanner = rememberLauncherForActivityResult(ScanContract()) { r ->
+        val txt = r.contents ?: return@rememberLauncherForActivityResult
+        val pc = PairedPc.fromQr(txt)
+        if (pc == null) toast(ctx, "Bu bir HızlıAktar QR kodu değil")
+        else {
+            Prefs.pairedPc = pc
+            Prefs.trust(pc.id, pc.name)
+            pairedNow = pc
+            thread(isDaemon = true) { pc.ips.any { Hub.discovery.probe(it, 1500)?.id == pc.id } }
+            toast(ctx, "${pc.name} ile eşleştin. Artık kendiliğinden bağlanacak.")
+            joinPerm.launch(arrayOf(offlinePermission()))
+        }
+    }
+    // Eşleşmiş PC varsa ve izin yoksa bir kere iste (kendiliğinden bağlanabilmek için)
+    LaunchedEffect(Unit) {
+        if (paired != null && !Hub.hasP2pPermission()) joinPerm.launch(arrayOf(offlinePermission()))
     }
 
     val peers = peersMap.values.sortedBy { it.name.lowercase() }
@@ -481,6 +502,21 @@ fun HomeScreen(act: MainActivity, onShare: () -> Unit) {
                             }
                             Row(Modifier.padding(start = 8.dp, bottom = 8.dp)) { TextAction("IP adresiyle ekle") { showIp = true } }
                         }
+                        if (pairedNow == null && peers.none { it.os == "windows" }) {
+                            Divider()
+                            ListRow(
+                                title = "Bilgisayarın görünmüyor mu?",
+                                subtitle = "Bilgisayardaki HızlıAktar'da \"Telefonu eşle\" kodunu bir kere okut. Sonra hangi Wi-Fi'da olursanız olun kendiliğinden bağlanır.",
+                                leading = { RoundIcon(Icons.Signal) },
+                                trailing = { Icon(Icons.Chevron, null, tint = Ha.slate, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    pairScanner.launch(
+                                        ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                                            .setPrompt("Bilgisayardaki eşleşme kodunu okut").setBeepEnabled(false).setOrientationLocked(false)
+                                    )
+                                },
+                            )
+                        }
                         peers.forEachIndexed { i, p ->
                             if (i > 0) Divider()
                             ListRow(
@@ -495,10 +531,11 @@ fun HomeScreen(act: MainActivity, onShare: () -> Unit) {
                                 onClick = { if (sel.isNotEmpty()) toggle(p.id) else send(listOf(p)) },
                             )
                         }
-                        if (paired != null && peers.none { it.id == paired.id }) {
+                        val pp = pairedNow
+                        if (pp != null && peers.none { it.id == pp.id }) {
                             Divider()
                             ListRow(
-                                title = "${paired.name} ile doğrudan bağlan",
+                                title = "${pp.name} ile doğrudan bağlan",
                                 subtitle = offlineState.ifEmpty { "Aynı Wi-Fi'da değilseniz. İnternetin kesilmez." },
                                 leading = { RoundIcon(Icons.Signal, highlight = offlineOn) },
                                 trailing = { if (OfflineLink.isActive) TextAction("Kes") { OfflineLink.disconnect(ctx) } },
@@ -536,7 +573,7 @@ fun HomeScreen(act: MainActivity, onShare: () -> Unit) {
                             if (tick < 0) Text("")
                             transfers.forEachIndexed { i, t ->
                                 if (i > 0) Divider()
-                                TransferRow(t)
+                                TransferRow(t, tick)
                             }
                         }
                     }
@@ -652,7 +689,7 @@ fun Thumb(item: SendItem, onRemove: () -> Unit) {
 }
 
 @Composable
-fun TransferRow(t: Transfer) {
+fun TransferRow(t: Transfer, @Suppress("UNUSED_PARAMETER") tick: Int = 0) {
     Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
         RoundIcon(if (t.incoming) Icons.ArrowDown else Icons.ArrowUp, size = 40.dp)
         Column(Modifier.weight(1f).padding(start = 14.dp)) {

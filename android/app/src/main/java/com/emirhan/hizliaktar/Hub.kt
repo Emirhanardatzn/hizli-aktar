@@ -84,6 +84,8 @@ object Hub {
         refresh()
         main.removeCallbacks(autoScan)
         main.postDelayed(autoScan, 4000)
+        main.removeCallbacks(autoJoin)
+        main.postDelayed(autoJoin, 7000)
     }
 
     /** Ekran açıkken kimse görünmüyorsa ağı kendiliğinden tara (4 sn sonra, sonra 30 sn'de bir). */
@@ -93,6 +95,34 @@ object Hub {
             if (discovery.peers.value.isEmpty() && !discovery.scanning.value) discovery.refresh()
             main.postDelayed(this, 30_000)
         }
+    }
+
+    /**
+     * Eşleşmiş PC aynı Wi-Fi'da görünmüyorsa (yurt/okul ağları cihazları birbirinden ayırabilir)
+     * PC'nin kendi ağına Wi-Fi Direct ile kendiliğinden katıl. Telefonun interneti kesilmez.
+     */
+    private var lastAutoJoin = 0L
+    private val autoJoin = object : Runnable {
+        override fun run() {
+            if (uiCount == 0) return
+            val pc = Prefs.pairedPc
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (pc != null && !OfflineLink.isActive && discovery.peers.value.values.none { it.id == pc.id } &&
+                now - lastAutoJoin > 45_000 && hasP2pPermission()
+            ) {
+                lastAutoJoin = now
+                Log.i("Hub", "PC görünmüyor, doğrudan bağlanılıyor")
+                OfflineLink.connect(app, pc, auto = true)
+            }
+            main.postDelayed(this, 10_000)
+        }
+    }
+
+    fun hasP2pPermission(): Boolean {
+        val perm = if (android.os.Build.VERSION.SDK_INT >= 33) android.Manifest.permission.NEARBY_WIFI_DEVICES
+        else android.Manifest.permission.ACCESS_FINE_LOCATION
+        return androidx.core.content.ContextCompat.checkSelfPermission(app, perm) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
     }
 
     fun onUiStop() {
@@ -115,6 +145,7 @@ object Hub {
             if (HizliService.instance == null) HizliService.start(app)
         } else {
             HizliService.instance?.stopNow()
+            if (uiCount == 0 && OfflineLink.auto) OfflineLink.disconnect(app)
             if (uiCount == 0) stopNetworking()
         }
         try { TileService.requestListeningState(app, ComponentName(app, HizliTile::class.java)) } catch (_: Exception) {}

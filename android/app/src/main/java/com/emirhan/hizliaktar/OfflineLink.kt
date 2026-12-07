@@ -35,9 +35,14 @@ object OfflineLink {
     @Volatile private var channel: WifiP2pManager.Channel? = null
     private var wifiCb: ConnectivityManager.NetworkCallback? = null
 
-    fun connect(ctx: Context, pc: PairedPc) {
+    /** Kendiliğinden kurulan bağlantı mı? (Öyleyse interneti kesen yedek yola geçilmez, iş bitince kapatılır.) */
+    @Volatile var auto = false
+        private set
+
+    fun connect(ctx: Context, pc: PairedPc, auto: Boolean = false) {
         val app = ctx.applicationContext
         disconnect(app)
+        this.auto = auto
         val mgr = app.getSystemService(WifiP2pManager::class.java)
         val cfg = try {
             WifiP2pConfig.Builder().setNetworkName(pc.ssid).setPassphrase(pc.pass).build()
@@ -45,6 +50,7 @@ object OfflineLink {
             null
         }
         if (mgr == null || cfg == null) {
+            if (auto) { this.auto = false; return }
             connectWifi(app, pc, "")
             return
         }
@@ -172,6 +178,14 @@ object OfflineLink {
 
     private fun fallback(app: Context, pc: PairedPc, why: String) {
         cleanupP2p()
+        if (auto) {
+            // Arka planda denendi, olmadı: interneti kesecek yola geçme, sessizce bırak (sonra tekrar denenir)
+            mode = Mode.NONE
+            auto = false
+            connected.value = false
+            state.value = ""
+            return
+        }
         connectWifi(app, pc, "Wi-Fi Direct olmadı ($why). Diğer yol deneniyor — bu yolda Wi-Fi interneti geçici gider. ")
     }
 
@@ -261,6 +275,7 @@ object OfflineLink {
         }
         wifiCb = null
         mode = Mode.NONE
+        auto = false
         connected.value = false
         state.value = ""
         if (wasActive) {

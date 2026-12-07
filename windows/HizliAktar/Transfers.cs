@@ -55,6 +55,7 @@ public class TransferServer
                 var ns = c.GetStream();
                 var inp = new BufferedStream(ns, Proto.Buf + (64 << 10));
                 var first = Proto.Read(inp);
+                if ((string?)first["t"] != "hello") Log.W($"Gelen bağlantı: {c.Client.RemoteEndPoint} {(string?)first["t"]}");
                 switch ((string?)first["t"])
                 {
                     case "hello":

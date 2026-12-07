@@ -73,6 +73,7 @@ public class Discovery
     public void Upsert(Peer p)
     {
         bool isNew = !peers.ContainsKey(p.Id);
+        if (isNew) Log.W($"Cihaz göründü: {p.Name} {p.Os} {p.Ip}");
         peers[p.Id] = p;
         st.RefreshTrustedName(p.Id, p.Name);
         if (isNew) st.RememberIp(p.Ip);
@@ -116,6 +117,12 @@ public class Discovery
                 yield return (ua.Address, new IPAddress(b), ni.Description ?? "");
             }
         }
+    }
+
+    public static List<string> Describe()
+    {
+        try { return Interfaces().Select(x => $"{x.Local}/{x.Bcast} ({x.Desc})").ToList(); }
+        catch (Exception e) { return new List<string> { e.Message }; }
     }
 
     public static List<string> LocalIps()
@@ -312,6 +319,7 @@ public class Discovery
                     for (int i = 1; i < 255; i++) targets.Add(prefix + i);
                 }
                 var list = targets.Distinct().Where(t => !mine.Contains(t)).ToList();
+                Log.W($"Ağ taraması: {list.Count} adres");
                 using var gate = new SemaphoreSlim(64);
                 await Task.WhenAll(list.Select(async ip =>
                 {

@@ -13,7 +13,8 @@ public class Settings
     public string ApSsid { get; set; } = "DIRECT-HA-" + Rand(4);
     public string ApPass { get; set; } = Rand(12);
     public string PairKey { get; set; } = Rand(24);
-    public bool OfflineMode { get; set; }
+    public bool OfflineDisabled { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore] public bool OfflineMode { get => !OfflineDisabled; set => OfflineDisabled = !value; }
     public string SaveFolder { get; set; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "HizliAktar");
     public string FirewallExe { get; set; } = "";

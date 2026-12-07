@@ -89,3 +89,30 @@ public static class Util
         return SystemIcons.Application;
     }
 }
+
+/// <summary>Teşhis günlüğü: %APPDATA%\HizliAktar\log.txt (en fazla ~300 KB).</summary>
+public static class Log
+{
+    static readonly object gate = new();
+    static readonly string FilePath = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "HizliAktar", "log.txt");
+
+    public static void W(string msg)
+    {
+        try
+        {
+            lock (gate)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
+                var fi = new FileInfo(FilePath);
+                if (fi.Exists && fi.Length > 300_000)
+                {
+                    var keep = File.ReadAllText(FilePath);
+                    File.WriteAllText(FilePath, keep[^100_000..]);
+                }
+                File.AppendAllText(FilePath, $"{DateTime.Now:MM-dd HH:mm:ss} {msg}\r\n");
+            }
+        }
+        catch { }
+    }
+}

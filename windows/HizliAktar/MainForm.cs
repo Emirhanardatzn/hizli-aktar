@@ -136,14 +136,18 @@ public class MainForm : Form
             SetStartup(true);
         }
         else if (IsStartup()) SetStartup(true);   // exe taşındıysa ya da güncellendiyse başlangıç kaydı yeni dosyayı göstersin
+        Log.W($"Başladı {Application.ProductVersion} | {Environment.ProcessPath} | ağlar: " +
+              string.Join(", ", Discovery.Describe()));
         EnsureFirewall(false);
-        try { server.Start(); }
+        try { server.Start(); Log.W("TCP 47101 dinleniyor"); }
         catch (Exception ex)
         {
+            Log.W("TCP 47101 açılamadı: " + ex.Message);
             MessageBox.Show(this, "Dosya alma portu (47101) açılamadı. Başka bir HızlıAktar açık olabilir.\n\n" + ex.Message,
                 "HızlıAktar", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
-        try { disco.Start(); } catch { }
+        try { disco.Start(); Log.W("UDP 47100 dinleniyor"); } catch (Exception ex) { Log.W("UDP 47100 açılamadı: " + ex.Message); }
+        hotspot.StatusChanged += x => Log.W("PC ağı: " + x);
         EnsureSendTo();
         StartPipeServer();
         if (!startHidden) CreateWeb();
@@ -483,7 +487,7 @@ public class MainForm : Form
 
     void PickFiles()
     {
-        using var d = new OpenFileDialog { Multiselect = true, Title = "Gönderilecek dosyaları seç" };
+        using var d = new System.Windows.Forms.OpenFileDialog { Multiselect = true, Title = "Gönderilecek dosyaları seç" };
         if (d.ShowDialog(this) == DialogResult.OK) AddPaths(d.FileNames);
     }
 
@@ -575,7 +579,7 @@ public class MainForm : Form
             hotspotChanged = now;
         }
         else if (!onLan && !hotspot.Running
-                 && (now - lastLanPhone).TotalSeconds > 15 && !hotspot.Status.StartsWith("Açılamadı"))
+                 && (now - lastLanPhone).TotalSeconds > 10 && !hotspot.Status.StartsWith("Açılamadı"))
         {
             hotspot.Start(st.ApSsid, st.ApPass);
             hotspotChanged = now;
@@ -776,8 +780,10 @@ public class MainForm : Form
                 "Birazdan çıkan pencerede \"Evet\"e bas. Bir daha sorulmayacak.",
                 "HızlıAktar", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
+        Log.W("Güvenlik duvarı izni isteniyor");
         if (Firewall.Fix(exe))
         {
+            Log.W("Güvenlik duvarı kuralları kuruldu");
             st.FirewallPortsDone = true;
             st.Save();
             Toast("İzin verildi. Telefon artık bu bilgisayarı görebilir.");

@@ -508,10 +508,14 @@ function renderPeers() {
     if (!peers.length) {
       const e = el('div', 'empty');
       e.append(el('b', null, 'Yakında kimse görünmüyor'),
-        el('p', null, 'Telefonda HızlıAktar\'ı aç. Aynı Wi-Fi\'da olmanız ya da telefondan internetsiz bağlanman gerekiyor.'));
+        el('p', null, 'Telefonda HızlıAktar\'ı aç. Bulamazlarsa telefonla bu kodu bir kere okut; sonra Wi-Fi ne olursa olsun kendiliğinden bağlanır.'));
+      const q = el('button', 'link liquid', 'Telefonu eşle (QR)');
+      q.onclick = () => post({ cmd: 'qr' });
       const b = el('button', 'link liquid', 'IP adresiyle ekle');
       b.onclick = askIp;
-      e.append(b);
+      const r = el('div'); r.style.display = 'flex'; r.style.gap = '14px';
+      r.append(q, b);
+      e.append(r);
       box.append(e);
     }
     peers.forEach(p => {
