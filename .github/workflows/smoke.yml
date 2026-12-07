@@ -6,6 +6,9 @@ on:
     workflows: [Derle]
     types: [completed]
 
+permissions:
+  contents: write
+
 jobs:
   smoke:
     if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
@@ -47,10 +50,13 @@ jobs:
             adb shell pidof com.emirhan.hizliaktar > pid.txt || echo "CALISMIYOR" > pid.txt
             adb logcat -d -b crash > crash.txt || true
             adb logcat -d -s AndroidRuntime:E > fatal.txt || true
-      - uses: actions/upload-artifact@v4
+      - name: Sonuçları yayınla
         if: always()
-        with:
-          name: telefon-testi
-          path: |
-            *.png
-            *.txt
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "=== pid ==="; cat pid.txt || true
+          echo "=== crash ==="; cat crash.txt || true
+          echo "=== fatal ==="; cat fatal.txt || true
+          gh release delete smoke --yes --cleanup-tag --repo "${{ github.repository }}" || true
+          gh release create smoke *.png *.txt --repo "${{ github.repository }}" --prerelease --title "Telefon testi" --notes "Emülatör ekran görüntüleri"
